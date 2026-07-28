@@ -21,12 +21,14 @@ jobs:
     if: >-
       github.event.label.name == 'status:plan-approved' ||
       github.event.label.name == 'status:changes-requested' ||
+      github.event.label.name == 'status:diagnosed' ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MODE: ${{ github.event.label.name == 'status:diagnosed' && 'fix' || 'build' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,9 +43,15 @@ jobs:
           fi
 
       - id: dup
-        name: Idempotency — skip if PR already open for this issue
+        name: Idempotency check
         run: |
-          found=$(gh pr list --state open --head "agent/issue-$ISSUE_NUMBER" --json number --jq 'length > 0')
+          if [ "$MODE" = "fix" ]; then
+            # For fix mode: check if fix PR already exists
+            found=$(gh pr list --state open --head "agent/issue-$ISSUE_NUMBER-fix1" --json number --jq 'length > 0')
+          else
+            # For build mode: check if initial PR already exists
+            found=$(gh pr list --state open --head "agent/issue-$ISSUE_NUMBER" --json number --jq 'length > 0')
+          fi
           echo "skip=$found" >> "$GITHUB_OUTPUT"
 
       - name: Install Claude Code
@@ -56,10 +64,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Run Builder Loop
-        if: steps.dup.outputs.skip != 'true'
+      - name: Run Builder Loop (initial build)
+        if: steps.dup.outputs.skip != 'true' && env.MODE == 'build'
         run: |
           prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/builder.md)
           claude -p "$prompt" \
             --allowedTools "Read,Write,Edit,Grep,Glob,Bash(git *),Bash(gh *),Bash(npm *),Bash(cd *),Bash(ls *),Bash(cat *),Bash(shasum *)" \
+            --output-format text
+
+      - name: Run Fix Builder Loop (diagnostic-based fix)
+        if: steps.dup.outputs.skip != 'true' && env.MODE == 'fix'
+        run: |
+          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/fix-builder.md)
+          claude -p "$prompt" \
+            --allowedTools "Read,Write,Edit,Grep,Glob,Bash(git *),Bash(gh *),Bash(npm *),Bash(cd *),Bash(ls *),Bash(cat *))" \
             --output-format text

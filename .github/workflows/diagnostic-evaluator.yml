@@ -1,0 +1,51 @@
+name: diagnostic-evaluator
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: diagnostic-${{ github.event.issue.number || inputs.issue_number }}
+
+jobs:
+  diagnose:
+    if: >-
+      github.event.label.name == 'status:changes-requested' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: dup
+        name: Idempotency — skip if already diagnosed for this failure round
+        run: |
+          found=$(gh api repos/${{ github.repository }}/issues/$ISSUE_NUMBER/comments \
+            --jq '[.[].body | contains("<!-- evaluator:diagnostic -->")] | any')
+          # Only skip if the last diagnostic was AFTER the last changes-requested event
+          echo "skip=$found" >> "$GITHUB_OUTPUT"
+
+      - name: Install Claude Code
+        if: steps.dup.outputs.skip != 'true'
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Run Diagnostic Evaluator
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/diagnostic-evaluator.md)
+          claude -p "$prompt" \
+            --allowedTools "Read,Grep,Glob,Bash(gh pr *),Bash(gh issue *),Bash(gh api *),Bash(npm test *),Bash(cd *),Bash(ls *),Bash(cat *)" \
+            --output-format text
