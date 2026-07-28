@@ -1,96 +1,148 @@
 <!doctype html>
 <html lang="zh">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Loop Engineering Demo Board</title>
-    <style>
-      :root {
-        --col: #f6f8fa;
-        --border: #d0d7de;
-        --blue: #1d76db;
-        --green: #1a7f37;
-        --red: #cf222e;
-        --yellow: #9a6700;
-        --purple: #8250df;
-      }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      body { font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #1f2328; }
-      header {
-        padding: 12px 20px; border-bottom: 1px solid var(--border);
-        display: flex; align-items: center; gap: 16px;
-        position: sticky; top: 0; background: #fff; z-index: 10;
-      }
-      header h1 { font-size: 18px; font-weight: 600; }
-      #updated { color: #57606a; font-size: 12px; }
-      #loops { display: flex; gap: 8px; margin-left: auto; }
-      .loop {
-        padding: 4px 12px; border-radius: 12px; border: 1px solid var(--border);
-        font-size: 12px; font-weight: 500; color: #57606a;
-        transition: all .2s;
-      }
-      .loop.active { background: var(--blue); color: #fff; border-color: var(--blue); }
-      .loop.done { background: #dafbe1; color: var(--green); border-color: var(--green); }
-      .loop.failed { background: #ffebe9; color: var(--red); border-color: var(--red); }
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loop Engineering Console</title>
+  <style>
+    :root {
+      --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #c9d1d9;
+      --muted: #8b949e; --blue: #58a6ff; --green: #3fb950; --red: #f85149;
+      --yellow: #d2991d; --purple: #a371f7; --orange: #db6d28;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      padding: 10px 20px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 16px; background: var(--surface);
+    }
+    header h1 { font-size: 16px; font-weight: 600; }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 500; }
+    .badge.ok { background: #1a331e; color: var(--green); }
+    .badge.warn { background: #332b00; color: var(--yellow); }
+    .badge.err { background: #3d1117; color: var(--red); }
 
-      #board { display: flex; gap: 10px; padding: 14px 20px; overflow-x: auto; min-height: 200px; }
-      .lane { min-width: 210px; background: var(--col); border-radius: 8px; padding: 8px; }
-      .lane h2 { font-size: 12px; font-weight: 600; margin: 2px 6px 8px; color: #57606a; text-transform: capitalize; }
-      .card {
-        background: #fff; border: 1px solid var(--border); border-radius: 6px;
-        padding: 10px; margin-bottom: 6px; cursor: pointer; transition: box-shadow .15s;
-      }
-      .card:hover { box-shadow: 0 1px 4px rgba(0,0,0,.12); border-color: var(--blue); }
-      .card .num { color: #57606a; font-size: 11px; font-weight: 500; }
-      .card .title { font-size: 13px; margin-top: 2px; }
+    #pipeline {
+      display: flex; gap: 2px; padding: 8px 20px; background: var(--surface);
+      border-bottom: 1px solid var(--border); align-items: center;
+    }
+    .stage {
+      flex: 1; text-align: center; padding: 8px 4px; font-size: 12px;
+      border-radius: 4px; cursor: pointer; transition: all .15s;
+      border: 1px solid transparent; color: var(--muted);
+    }
+    .stage:hover { border-color: var(--border); background: #1c2129; }
+    .stage .icon { font-size: 16px; display: block; margin-bottom: 2px; }
+    .stage .label { font-weight: 500; }
+    .stage.active { border-color: var(--blue); color: var(--blue); background: #0d2847; }
+    .stage.pass { border-color: var(--green); color: var(--green); }
+    .stage.fail { border-color: var(--red); color: var(--red); }
+    .stage.warn { border-color: var(--yellow); color: var(--yellow); }
+    .connector { color: var(--border); font-size: 18px; flex: 0 0 20px; text-align: center; }
 
-      #detail {
-        position: fixed; right: 0; top: 0; bottom: 0; width: 440px;
-        background: #fff; border-left: 1px solid var(--border);
-        padding: 20px; overflow-y: auto; display: none; z-index: 20; box-shadow: -4px 0 12px rgba(0,0,0,.06);
-      }
-      #detail.open { display: block; }
-      #close {
-        float: right; background: none; border: 1px solid var(--border);
-        border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 14px;
-      }
-      .evidence {
-        border-left: 3px solid var(--blue); padding: 8px 12px; margin: 8px 0;
-        font-size: 13px; background: #f6f8fa; border-radius: 0 4px 4px 0;
-      }
-      .evidence .kind { font-weight: 600; color: #1f2328; margin-bottom: 2px; }
-      .evidence .text { color: #57606a; }
-      .evidence a { color: var(--blue); font-size: 12px; text-decoration: none; }
-      .evidence a:hover { text-decoration: underline; }
+    #main { display: flex; gap: 0; height: calc(100vh - 110px); }
+    #issues-panel {
+      width: 280px; min-width: 280px; border-right: 1px solid var(--border);
+      overflow-y: auto; padding: 8px; background: var(--surface);
+    }
+    #issues-panel h3 { font-size: 12px; color: var(--muted); padding: 6px 8px; text-transform: uppercase; letter-spacing: .5px; }
+    .issue-card {
+      padding: 10px; margin-bottom: 4px; border-radius: 6px; cursor: pointer;
+      border: 1px solid transparent; transition: all .15s;
+    }
+    .issue-card:hover { border-color: var(--border); background: #1c2129; }
+    .issue-card.selected { border-color: var(--blue); background: #0d2847; }
+    .issue-card .num { font-size: 11px; color: var(--muted); }
+    .issue-card .title { font-size: 13px; margin: 2px 0 4px; }
+    .issue-card .status { font-size: 11px; }
 
-      #empty-state {
-        display: flex; flex-direction: column; align-items: center; justify-content: center;
-        padding: 60px 20px; color: #57606a;
-      }
-      #empty-state h3 { font-size: 16px; margin-bottom: 8px; }
-      #empty-state p { font-size: 13px; }
+    #detail { flex: 1; overflow-y: auto; padding: 16px 24px; }
+    #detail h2 { font-size: 16px; margin-bottom: 16px; }
+    .pipeline-bar {
+      display: flex; gap: 4px; margin-bottom: 20px; flex-wrap: wrap;
+    }
+    .pipe-step {
+      padding: 4px 12px; border-radius: 12px; font-size: 11px;
+      border: 1px solid var(--border); color: var(--muted);
+    }
+    .pipe-step.done { border-color: var(--green); color: var(--green); }
+    .pipe-step.current { border-color: var(--blue); color: var(--blue); animation: pulse 2s infinite; }
+    .pipe-step.blocked { border-color: var(--red); color: var(--red); }
+    @keyframes pulse { 50% { opacity: .5; } }
 
-      @media (max-width: 768px) {
-        #detail { width: 100vw; }
-        .lane { min-width: 160px; }
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <h1>Loop Engineering Demo</h1>
-      <span id="updated"></span>
-      <div id="loops">
-        <span class="loop" data-loop="planner-loop">Planner</span>
-        <span class="loop" data-loop="builder-loop">Builder</span>
-        <span class="loop" data-loop="guardian-loop">Guardian</span>
-      </div>
-    </header>
-    <div id="board">
-      <div id="empty-state"><h3>加载中…</h3><p>正在从 GitHub 获取 Issue 状态</p></div>
-    </div>
-    <aside id="detail"><button id="close">&times;</button><div id="detail-body"></div></aside>
-    <script src="/config.js"></script>
-    <script type="module" src="/app.js"></script>
-  </body>
+    .eval-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+    .eval-panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px;
+    }
+    .eval-panel h4 { font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+    .eval-panel h4 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .eval-panel h4 .dot.pass { background: var(--green); }
+    .eval-panel h4 .dot.fail { background: var(--red); }
+    .eval-panel h4 .dot.warn { background: var(--yellow); }
+    .eval-panel h4 .dot.idle { background: var(--border); }
+    .eval-table { width: 100%; font-size: 12px; border-collapse: collapse; }
+    .eval-table td { padding: 3px 0; border-bottom: 1px solid var(--border); }
+    .eval-table td:last-child { text-align: right; font-weight: 500; }
+    .score-bar { display: inline-block; height: 4px; border-radius: 2px; min-width: 4px; }
+    .score-bar.green { background: var(--green); }
+    .score-bar.yellow { background: var(--yellow); }
+    .score-bar.red { background: var(--red); }
+
+    .feedback-loop {
+      background: var(--surface); border: 1px dashed var(--orange); border-radius: 8px;
+      padding: 12px; margin: 12px 0; font-size: 12px;
+    }
+    .feedback-loop h4 { color: var(--orange); margin-bottom: 6px; font-size: 13px; }
+    .loop-arrow { color: var(--orange); margin: 0 6px; }
+
+    .timeline { margin-top: 16px; }
+    .timeline-item {
+      display: flex; gap: 10px; padding: 6px 0; border-left: 2px solid var(--border);
+      margin-left: 6px; padding-left: 14px; font-size: 12px;
+    }
+    .timeline-item.evidence { border-left-color: var(--green); }
+    .timeline-item.diagnostic { border-left-color: var(--orange); }
+    .timeline-item.fix { border-left-color: var(--purple); }
+    .timeline-item .ts { color: var(--muted); min-width: 50px; font-size: 11px; }
+    .timeline-item a { color: var(--blue); text-decoration: none; }
+    .timeline-item a:hover { text-decoration: underline; }
+
+    #loading { text-align: center; padding: 40px; color: var(--muted); }
+    .empty-state { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
+    .empty-state code { background: var(--surface); padding: 2px 6px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Loop Engineering Console</h1>
+  <span id="updated" style="font-size:11px;color:var(--muted)"></span>
+  <span id="conn-status" class="badge" style="margin-left:auto"></span>
+</header>
+
+<div id="pipeline">
+  <div class="stage" data-stage="backlog"><span class="icon">📋</span><span class="label">Backlog</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="req-eval"><span class="icon">🔍</span><span class="label">需求评估</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="plan"><span class="icon">📝</span><span class="label">方案设计</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="design-eval"><span class="icon">🔬</span><span class="label">设计评估</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="build"><span class="icon">🔨</span><span class="label">编码实现</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="impl-eval"><span class="icon">📊</span><span class="label">实现评估</span></div>
+  <span class="connector">→</span>
+  <div class="stage" data-stage="verify"><span class="icon">✅</span><span class="label">最终验证</span></div>
+  <span class="connector">↻</span>
+  <div class="stage" data-stage="diagnose"><span class="icon">🔧</span><span class="label">诊断修复</span></div>
+</div>
+
+<div id="main">
+  <div id="issues-panel"><div class="empty-state">加载中…</div></div>
+  <div id="detail"><div id="loading">← 选择一个 Issue 查看 Pipeline 详情</div></div>
+</div>
+
+<script src="/config.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
 </html>
