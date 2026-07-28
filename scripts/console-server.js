@@ -3,7 +3,7 @@
 // 提供仪表板静态文件 + 写操作 API 代理（触达 Loop、修改标签等）
 
 import { createServer } from 'node:http'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve, extname, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execSync, spawn } from 'node:child_process'
@@ -148,6 +148,25 @@ async function handleAPI(req, res) {
     const result = runGh(`gh issue edit ${issue} --remove-label "${label}"`)
     res.writeHead(result.ok ? 200 : 500)
     res.end(JSON.stringify(result))
+    return
+  }
+
+  // 创建 Issue
+  if (url.pathname === '/api/issue/create' && req.method === 'POST') {
+    const body = await parseBody(req)
+    const { title, description } = body
+    if (!title) {
+      res.writeHead(400)
+      res.end(JSON.stringify({ ok: false, error: 'Missing title' }))
+      return
+    }
+    // 用临时文件避免 shell 转义问题
+    const tmpFile = `/tmp/gh-issue-body-${Date.now()}.md`
+    writeFileSync(tmpFile, (description || ''), 'utf8')
+    const escapedTitle = title.replace(/"/g, '\\"')
+    const result = runGh(`gh issue create --title "${escapedTitle}" --body-file "${tmpFile}" --label demo --label "status:backlog"`)
+    res.writeHead(result.ok ? 201 : 500)
+    res.end(JSON.stringify(result.ok ? { ok: true, output: result.output, url: result.output } : result))
     return
   }
 

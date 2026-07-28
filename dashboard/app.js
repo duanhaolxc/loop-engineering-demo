@@ -111,11 +111,14 @@ function getPipelineStage(issue, comments) {
 // --- Render issues list ---
 function renderIssues() {
   const panel = document.querySelector('#issues-panel')
+  const headerHtml = `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0">
+    <h3 style="margin:0">Issues</h3>
+    <button id="new-issue-btn">+ 新建</button>
+  </div>`
   if (issues.length === 0) {
-    panel.innerHTML = `<div class="empty-state"><p>暂无 Demo Issue</p><p style="margin-top:4px"><code>./scripts/reset-demo.sh</code></p></div>`
-    return
-  }
-  panel.innerHTML = '<h3>Issues</h3>' + issues.map(i => {
+    panel.innerHTML = headerHtml + `<div class="empty-state"><p>暂无 Demo Issue</p><p style="margin-top:4px"><code>./scripts/reset-demo.sh</code></p></div>`
+  } else {
+    panel.innerHTML = headerHtml + issues.map(i => {
     const labels = (i.labels || []).map(l => l.name)
     const statusLabel = labels.find(l => l.startsWith('status:'))?.replace('status:', '') || 'backlog'
     const sel = selectedIssue?.number === i.number ? ' selected' : ''
@@ -126,6 +129,16 @@ function renderIssues() {
       <div class="status"><span class="badge ${statusClass}">${statusLabel}</span></div>
     </div>`
   }).join('')
+  }
+
+  // bind new issue button
+  const btn = document.querySelector('#new-issue-btn')
+  if (btn) {
+    btn.addEventListener('click', () => {
+      document.querySelector('#new-issue-modal').classList.add('open')
+      document.querySelector('#new-title').focus()
+    })
+  }
 }
 
 // --- Render pipeline stages ---
@@ -505,6 +518,41 @@ async function tick() {
     document.querySelector('#updated').textContent = `错误: ${e.message}`
   }
 }
+
+// --- New Issue Modal ---
+document.querySelector('#modal-cancel').addEventListener('click', () => {
+  document.querySelector('#new-issue-modal').classList.remove('open')
+  document.querySelector('#new-title').value = ''
+  document.querySelector('#new-body').value = ''
+})
+
+document.querySelector('#modal-create').addEventListener('click', async () => {
+  const title = document.querySelector('#new-title').value.trim()
+  const description = document.querySelector('#new-body').value.trim()
+  if (!title) {
+    toast('标题不能为空', 'err')
+    return
+  }
+
+  const btn = document.querySelector('#modal-create')
+  btn.disabled = true
+  btn.textContent = '创建中…'
+
+  const result = await localAPI('POST', '/api/issue/create', { title, description })
+  if (result.ok) {
+    toast('Issue 已创建并加入 backlog', 'ok')
+    document.querySelector('#new-issue-modal').classList.remove('open')
+    document.querySelector('#new-title').value = ''
+    document.querySelector('#new-body').value = ''
+    // 立即刷新
+    setTimeout(tick, 1000)
+  } else {
+    toast(result.error || '创建失败', 'err')
+  }
+
+  btn.disabled = false
+  btn.textContent = '创建并加入 backlog'
+})
 
 // --- Event handlers ---
 document.querySelector('#issues-panel').addEventListener('click', async (e) => {

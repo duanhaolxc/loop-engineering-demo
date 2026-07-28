@@ -163,6 +163,30 @@
     #toast.ok { background: #1a331e; border: 1px solid var(--green); }
     #toast.err { background: #3d1117; border: 1px solid var(--red); }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* 弹窗 */
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 200;
+      display: flex; align-items: center; justify-content: center; display: none;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 24px; width: 520px; max-width: 90vw;
+    }
+    .modal h3 { font-size: 16px; margin-bottom: 16px; }
+    .modal label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 4px; }
+    .modal input, .modal textarea {
+      width: 100%; background: #0d1117; border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 12px; color: var(--text); font-size: 13px; font-family: inherit;
+    }
+    .modal textarea { min-height: 100px; resize: vertical; }
+    .modal .btn-row { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
+    #new-issue-btn {
+      padding: 6px 14px; font-size: 12px; border-radius: 6px; cursor: pointer;
+      background: var(--blue); color: #fff; border: none; font-weight: 500; margin-bottom: 12px;
+    }
+    #new-issue-btn:hover { opacity: .85; }
   </style>
 </head>
 <body>
@@ -196,6 +220,21 @@
 </div>
 
 <div id="toast"></div>
+
+<div class="modal-overlay" id="new-issue-modal">
+  <div class="modal">
+    <h3>新建 Issue</h3>
+    <label>标题 <span style="color:var(--red)">*</span></label>
+    <input id="new-title" placeholder="例如：添加导出 CSV 功能" />
+    <label>描述（可选，支持 Markdown）</label>
+    <textarea id="new-body" placeholder="## 问题
+..."></textarea>
+    <div class="btn-row">
+      <button class="btn" id="modal-cancel">取消</button>
+      <button class="btn primary" id="modal-create">创建并加入 backlog</button>
+    </div>
+  </div>
+</div>
 
 <script src="/config.js"></script>
 <script type="module" src="/app.js"></script>
