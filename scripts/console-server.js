@@ -11,6 +11,14 @@ const REPO_ROOT = resolve(__dirname, '..')
 const DASHBOARD_DIR = resolve(REPO_ROOT, 'dashboard')
 const PORT = process.env.PORT || 4000
 
+// 确保 GH_TOKEN 可用
+if (!process.env.GH_TOKEN) {
+  try {
+    const { execSync: es } = await import('node:child_process')
+    process.env.GH_TOKEN = es('gh auth token', { encoding: 'utf8', timeout: 5000 }).trim()
+  } catch { /* gh CLI 不可用，依赖已设置的环境变量 */ }
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json',
@@ -19,6 +27,8 @@ const MIME = {
 
 // SSE 连接管理
 const sseClients = new Map() // runId → Set<response>
+const pendingRuns = new Map() // runId → { loop, issue } — 等待客户端连接后才启动
+const eventBuffers = new Map() // runId → [{event, data}] — 缓冲已发送的事件
 
 // Pipeline 定义
 const FULL_PIPELINE = [
@@ -97,8 +107,13 @@ function runLoopWithSSE({ loop, issue, runId }) {
       if (!line.trim()) continue
       try {
         const data = JSON.parse(line)
+        // 缓冲事件（最多保留 200 条）
+        const evBuffer = eventBuffers.get(runId) || []
+        evBuffer.push({ data })
+        if (evBuffer.length > 200) evBuffer.shift()
+        eventBuffers.set(runId, evBuffer)
+
         clients.forEach(res => { try { res.write(`data: ${JSON.stringify(data)}\n\n`) } catch {} })
-        // 特殊事件
         if (data.type === 'error') broadcast('loop_error', data)
         if (data.type === 'retry') broadcast('loop_retry', data)
         if (data.type === 'complete') broadcast('loop_complete', data)
@@ -236,6 +251,20 @@ const server = createServer(async (req, res) => {
     if (!sseClients.has(runId)) sseClients.set(runId, new Set())
     sseClients.get(runId).add(res)
 
+    // 重放已缓冲的事件
+    const buffered = eventBuffers.get(runId) || []
+    for (const ev of buffered) {
+      if (ev.event) res.write(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`)
+      else res.write(`data: ${JSON.stringify(ev.data)}\n\n`)
+    }
+
+    // 如果有等待中的 run，启动它
+    if (pendingRuns.has(runId)) {
+      const { loop, issue } = pendingRuns.get(runId)
+      pendingRuns.delete(runId)
+      runLoopWithSSE({ loop, issue, runId })
+    }
+
     req.on('close', () => {
       const clients = sseClients.get(runId)
       if (clients) { clients.delete(res); if (clients.size === 0) sseClients.delete(runId) }
@@ -251,14 +280,22 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: true, time: new Date().toISOString() }))
     }
 
-    // 运行单个 Loop（SSE 模式）
+    // 运行单个 Loop（延迟执行，等 SSE 客户端连接后再启动）
     if (url.pathname === '/api/loop/run' && req.method === 'POST') {
       const body = await parseBody(req)
       const { loop, issue } = body
       if (!loop || !issue) { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'Missing loop or issue' })) }
       const runId = randomUUID()
-      runLoopWithSSE({ loop, issue, runId })
-      return res.end(JSON.stringify({ ok: true, runId, message: `${loop} started for #${issue}` }))
+      pendingRuns.set(runId, { loop, issue })
+      eventBuffers.set(runId, [])
+      // 10s 超时：如果没客户端连接，直接启动
+      setTimeout(() => {
+        if (pendingRuns.has(runId)) {
+          pendingRuns.delete(runId)
+          runLoopWithSSE({ loop, issue, runId })
+        }
+      }, 10000)
+      return res.end(JSON.stringify({ ok: true, runId, message: `${loop} ready for #${issue}` }))
     }
 
     // 一键全流程自动推进
