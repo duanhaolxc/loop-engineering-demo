@@ -3,4 +3,5 @@
 window.DEMO_CONFIG = {
   repo: 'duanhaolxc/loop-engineering-demo',
   token: 'github_pat_REPLACE_ME',
+  apiBase: 'http://localhost:4000',
 }
