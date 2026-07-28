@@ -131,14 +131,6 @@ function renderIssues() {
   }).join('')
   }
 
-  // bind new issue button
-  const btn = document.querySelector('#new-issue-btn')
-  if (btn) {
-    btn.addEventListener('click', () => {
-      document.querySelector('#new-issue-modal').classList.add('open')
-      document.querySelector('#new-title').focus()
-    })
-  }
 }
 
 // --- Render pipeline stages ---
@@ -519,39 +511,61 @@ async function tick() {
   }
 }
 
-// --- New Issue Modal ---
-document.querySelector('#modal-cancel').addEventListener('click', () => {
-  document.querySelector('#new-issue-modal').classList.remove('open')
-  document.querySelector('#new-title').value = ''
-  document.querySelector('#new-body').value = ''
-})
-
-document.querySelector('#modal-create').addEventListener('click', async () => {
-  const title = document.querySelector('#new-title').value.trim()
-  const description = document.querySelector('#new-body').value.trim()
-  if (!title) {
-    toast('标题不能为空', 'err')
+// --- New Issue Modal (事件委托，不受 innerHTML 刷新影响) ---
+document.addEventListener('click', async (e) => {
+  // 打开弹窗
+  if (e.target.closest('#new-issue-btn')) {
+    e.preventDefault()
+    document.querySelector('#new-issue-modal').classList.add('open')
+    setTimeout(() => document.querySelector('#new-title')?.focus(), 100)
     return
   }
 
-  const btn = document.querySelector('#modal-create')
-  btn.disabled = true
-  btn.textContent = '创建中…'
-
-  const result = await localAPI('POST', '/api/issue/create', { title, description })
-  if (result.ok) {
-    toast('Issue 已创建并加入 backlog', 'ok')
+  // 取消
+  if (e.target.closest('#modal-cancel')) {
     document.querySelector('#new-issue-modal').classList.remove('open')
-    document.querySelector('#new-title').value = ''
-    document.querySelector('#new-body').value = ''
-    // 立即刷新
-    setTimeout(tick, 1000)
-  } else {
-    toast(result.error || '创建失败', 'err')
+    const titleEl = document.querySelector('#new-title')
+    const bodyEl = document.querySelector('#new-body')
+    if (titleEl) titleEl.value = ''
+    if (bodyEl) bodyEl.value = ''
+    return
   }
 
-  btn.disabled = false
-  btn.textContent = '创建并加入 backlog'
+  // 点击遮罩关闭
+  if (e.target.classList.contains('modal-overlay') && e.target.classList.contains('open')) {
+    document.querySelector('#new-issue-modal').classList.remove('open')
+    return
+  }
+
+  // 创建 Issue
+  if (e.target.closest('#modal-create')) {
+    const title = document.querySelector('#new-title')?.value?.trim()
+    const description = document.querySelector('#new-body')?.value?.trim()
+    if (!title) {
+      toast('标题不能为空', 'err')
+      return
+    }
+
+    const btn = document.querySelector('#modal-create')
+    btn.disabled = true
+    btn.textContent = '创建中…'
+
+    const result = await localAPI('POST', '/api/issue/create', { title, description })
+    if (result.ok) {
+      toast('Issue 已创建并加入 backlog', 'ok')
+      document.querySelector('#new-issue-modal').classList.remove('open')
+      const titleEl = document.querySelector('#new-title')
+      const bodyEl = document.querySelector('#new-body')
+      if (titleEl) titleEl.value = ''
+      if (bodyEl) bodyEl.value = ''
+      setTimeout(tick, 1000)
+    } else {
+      toast(result.error || '创建失败', 'err')
+    }
+    btn.disabled = false
+    btn.textContent = '创建并加入 backlog'
+    return
+  }
 })
 
 // --- Event handlers ---
