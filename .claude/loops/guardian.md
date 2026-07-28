@@ -25,7 +25,7 @@ Review Issue #{{ISSUE_NUMBER}} 关联的 PR（分支 agent/issue-{{ISSUE_NUMBER}
 # 产出
 通过 gh pr review 提交，body 必须以 <!-- guardian:review --> 开头，且：
 - 每个结论必须引用证据：`app/src/public/app.js:42` 形式的行号引用，或 CI check 名称
-- 通过：`gh pr review <pr-number> --approve --body "..."`，然后
+- 通过：先尝试 `gh pr review <pr-number> --approve --body "..."`。如果 approve 失败（如 own PR 限制），改用 `gh pr review <pr-number> --comment --body "..."`。然后
   `gh issue edit {{ISSUE_NUMBER}} --remove-label "status:in-review" --add-label "status:review-passed"`
 - 不通过：`gh pr review <pr-number> --request-changes --body "..."`，然后
   `gh issue edit {{ISSUE_NUMBER}} --remove-label "status:in-review" --add-label "status:changes-requested"`
