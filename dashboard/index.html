@@ -111,6 +111,38 @@
     .empty-state { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
     .empty-state code { background: var(--surface); padding: 2px 6px; border-radius: 3px; }
 
+    /* 实时进度面板 */
+    #live-progress {
+      display: none; position: fixed; bottom: 0; left: 0; right: 0; height: 240px;
+      background: var(--surface); border-top: 1px solid var(--blue); z-index: 50;
+    }
+    #live-progress.open { display: flex; flex-direction: column; }
+    #live-progress .header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 16px; border-bottom: 1px solid var(--border);
+    }
+    #live-progress .header h4 { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    #live-progress .body { flex: 1; overflow-y: auto; padding: 8px 16px; font-size: 12px; font-family: monospace; }
+    #live-progress .body .line { padding: 1px 0; }
+    #live-progress .body .line.thought { color: var(--blue); }
+    #live-progress .body .line.tool { color: var(--purple); }
+    #live-progress .body .line.result { color: var(--muted); }
+    #live-progress .body .line.error { color: var(--red); }
+    #live-progress .body .line.event { color: var(--orange); font-weight: 500; }
+    #live-progress .body .line.stage { color: var(--green); font-weight: 600; }
+    .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--blue); border-radius: 50%; animation: spin .6s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* 错误面板 */
+    .error-panel {
+      background: #3d1117; border: 1px solid var(--red); border-radius: 8px;
+      padding: 12px; margin: 12px 0; display: none;
+    }
+    .error-panel.show { display: block; }
+    .error-panel h4 { color: var(--red); margin-bottom: 4px; font-size: 13px; }
+    .error-panel .suggestion { font-size: 12px; color: var(--yellow); margin: 4px 0; }
+    .error-panel .btn-retry { margin-top: 6px; }
+
     /* 操作按钮 */
     .actions { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
     .btn {
@@ -217,6 +249,14 @@
 <div id="main">
   <div id="issues-panel"><div class="empty-state">加载中…</div></div>
   <div id="detail"><div id="loading">← 选择一个 Issue 查看 Pipeline 详情</div></div>
+</div>
+
+<div id="live-progress">
+  <div class="header">
+    <h4><span class="spinner" id="progress-spinner"></span> <span id="progress-title">执行中…</span></h4>
+    <button class="btn" id="progress-close" style="font-size:11px">收起</button>
+  </div>
+  <div class="body" id="progress-body"></div>
 </div>
 
 <div id="toast"></div>

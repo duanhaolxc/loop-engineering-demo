@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Loop Engineering 通用 Agent Runner —— 模型无关
-// 用法: node scripts/run-loop/run-loop.js --loop <type> --issue <number>
+// 用法: node scripts/run-loop/run-loop.js --loop <type> --issue <number> [--json]
 
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
@@ -18,40 +18,33 @@ import { readFile } from './tools/file-read.js'
 import { writeFile } from './tools/file-write.js'
 import { editFile } from './tools/file-edit.js'
 
-// --- 参数解析 ---
+let jsonMode = false
+function emit(type, data = {}) {
+  if (jsonMode) process.stdout.write(JSON.stringify({ type, ...data, ts: Date.now() }) + '\n')
+}
+function log(msg) { if (!jsonMode) console.log(msg) }
+
 function parseArgs() {
   const args = process.argv.slice(2)
-  const opts = { loop: '', issue: '', provider: '' }
+  const o = { loop: '', issue: '', provider: '' }
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--loop' && args[i + 1]) opts.loop = args[++i]
-    else if (args[i] === '--issue' && args[i + 1]) opts.issue = args[++i]
-    else if (args[i] === '--provider' && args[i + 1]) opts.provider = args[++i]
+    if (args[i] === '--loop' && args[i + 1]) o.loop = args[++i]
+    else if (args[i] === '--issue' && args[i + 1]) o.issue = args[++i]
+    else if (args[i] === '--provider' && args[i + 1]) o.provider = args[++i]
+    else if (args[i] === '--json') jsonMode = true
   }
-  if (!opts.loop || !opts.issue) {
-    console.error('Usage: node run-loop.js --loop <planner|builder|guardian|diagnostic-evaluator> --issue <number> [--provider <name>]')
-    process.exit(1)
-  }
-  return opts
+  if (!o.loop || !o.issue) { console.error('Usage: run-loop.js --loop <type> --issue <n> [--json]'); process.exit(1) }
+  return o
 }
 
-// --- 读取 Loop 契约 Prompt ---
 function loadPrompt(loopType, issueNumber) {
   const config = LOOP_CONFIG[loopType]
-  if (!config) {
-    console.error(`Unknown loop type: ${loopType}. Available: ${Object.keys(LOOP_CONFIG).join(', ')}`)
-    process.exit(1)
-  }
-  const promptPath = resolve(REPO_ROOT, config.promptFile)
-  if (!existsSync(promptPath)) {
-    console.error(`Prompt file not found: ${promptPath}`)
-    process.exit(1)
-  }
-  let prompt = readFileSync(promptPath, 'utf8')
-  prompt = prompt.replace(/\{\{ISSUE_NUMBER\}\}/g, issueNumber)
-  return { prompt, config }
+  if (!config) { console.error(`Unknown: ${loopType}`); process.exit(1) }
+  const p = resolve(REPO_ROOT, config.promptFile)
+  if (!existsSync(p)) { console.error(`Not found: ${p}`); process.exit(1) }
+  return { prompt: readFileSync(p, 'utf8').replace(/\{\{ISSUE_NUMBER\}\}/g, issueNumber), config }
 }
 
-// --- 工具执行 ---
 async function executeTool(toolCall, loopConfig) {
   const { name, arguments: args } = toolCall
   const cwd = REPO_ROOT
@@ -61,248 +54,182 @@ async function executeTool(toolCall, loopConfig) {
       case 'write_file': return writeFile(args.file_path, args.content, cwd)
       case 'edit_file': return editFile(args.file_path, args.old_string, args.new_string, cwd)
       case 'grep': {
-        const pattern = args.pattern.replace(/'/g, "'\\''")
-        const searchPath = args.path || '.'
-        try {
-          const stdout = execSync(`grep -rn --include='*.js' --include='*.json' --include='*.md' --include='*.html' --include='*.yml' --include='*.sh' '${pattern}' ${searchPath}`, {
-            cwd, timeout: 30000, maxBuffer: 5 * 1024 * 1024, encoding: 'utf8',
-          })
-          return stdout.trim() || '(no matches)'
-        } catch (err) {
-          if (err.status === 1) return '(no matches)'
-          return `grep error: ${err.message}`
-        }
+        const p = args.pattern.replace(/'/g, "'\\''"); const sp = args.path || '.'
+        try { const o = execSync(`grep -rn --include='*.js' --include='*.json' --include='*.md' --include='*.html' --include='*.yml' --include='*.sh' '${p}' ${sp}`, { cwd, timeout: 30000, maxBuffer: 5*1024*1024, encoding: 'utf8' }); return o.trim() || '(no matches)'
+        } catch (e) { return e.status === 1 ? '(no matches)' : `grep error: ${e.message}` }
       }
       case 'glob': {
-        try {
-          const stdout = execSync(`find . -path "${args.pattern}" -not -path '*/node_modules/*' -not -path '*/.git/*' | head -50`, {
-            cwd, timeout: 10000, maxBuffer: 1024 * 1024, encoding: 'utf8',
-          })
-          return stdout.trim() || '(no matches)'
-        } catch (err) {
-          return `glob error: ${err.message}`
-        }
+        try { const o = execSync(`find . -path "${args.pattern}" -not -path '*/node_modules/*' -not -path '*/.git/*' | head -50`, { cwd, timeout: 10000, maxBuffer: 1024*1024, encoding: 'utf8' }); return o.trim() || '(no matches)'
+        } catch (e) { return `glob error: ${e.message}` }
       }
       case 'run_bash': {
-        const result = executeBash(args.command, loopConfig.allowedBash, cwd)
+        const r = executeBash(args.command, loopConfig.allowedBash, cwd)
         const parts = []
-        if (result.stdout) parts.push(result.stdout)
-        if (result.stderr) parts.push(`[stderr] ${result.stderr}`)
-        if (result.exitCode !== 0) parts.push(`[exit code: ${result.exitCode}]`)
-        return parts.join('\n') || '(command completed with no output)'
+        if (r.stdout) parts.push(r.stdout)
+        if (r.stderr) parts.push(`[stderr] ${r.stderr}`)
+        if (r.exitCode !== 0) parts.push(`[exit: ${r.exitCode}]`)
+        return parts.join('\n') || '(ok)'
       }
-      default:
-        return `Unknown tool: ${name}`
+      default: return `Unknown tool: ${name}`
     }
-  } catch (err) {
-    return `Tool execution error: ${err.message}`
-  }
+  } catch (e) { return `Tool error: ${e.message}` }
 }
 
-// --- 构建 Markdown 日志 ---
-function buildLogMarkdown(opts, provider, iterations, totalTokens, finalResult, status) {
-  const statusEmoji = status === 'SUCCESS' ? '✅' : status === 'NEEDS_HUMAN' ? '🟡' : '❌'
+function buildLogMarkdown(optsLoop, provider, iterations, totalTokens, finalResult, status) {
+  const emoji = status === 'SUCCESS' ? '✅' : status === 'NEEDS_HUMAN' ? '🟡' : '❌'
   const now = new Date().toISOString()
-
-  let md = `<!-- loop-log:${opts.loop} -->\n`
-  md += `<details open>\n`
-  md += `<summary>${opts.loop} 执行日志 · ${iterations.length} 轮 · ${totalTokens} tokens · ${statusEmoji} ${status} · ${now}</summary>\n\n`
-  md += `| 项目 | 值 |\n|---|---|\n`
-  md += `| Loop | ${opts.loop} |\n`
-  md += `| Issue | #${opts.issue} |\n`
-  md += `| Provider | ${provider.name} / ${provider.model} |\n`
-  md += `| 总轮次 | ${iterations.length} |\n`
-  md += `| 总 Token | ${totalTokens} |\n`
-  md += `| 状态 | ${status} |\n\n`
-  md += `---\n\n`
-
+  let md = `<!-- loop-log:${optsLoop} -->\n<details open>\n<summary>${optsLoop} · ${iterations.length}轮 · ${totalTokens}tokens · ${emoji} ${status} · ${now}</summary>\n\n| 项目 | 值 |\n|---|---|\n| Loop | ${optsLoop} |\n| Provider | ${provider.name}/${provider.model} |\n| 总轮次 | ${iterations.length} |\n| Token | ${totalTokens} |\n| 状态 | ${status} |\n\n---\n\n`
   for (const iter of iterations) {
     md += `### 轮次 ${iter.n}\n`
-    if (iter.thought) {
-      md += `<blockquote>${escMd(iter.thought.slice(0, 500))}${iter.thought.length > 500 ? '...' : ''}</blockquote>\n\n`
-    }
-    if (iter.tools && iter.tools.length > 0) {
+    if (iter.thought) md += `<blockquote>${escMd(iter.thought.slice(0,500))}${iter.thought.length>500?'...':''}</blockquote>\n\n`
+    if (iter.tools?.length) {
       for (const tc of iter.tools) {
-        const argsStr = JSON.stringify(tc.args).slice(0, 200)
-        md += `<details><summary><code>${tc.name}</code> ${escMd(argsStr)}</summary>\n\n`
-        md += `\`\`\`\n${tc.result.slice(0, 3000)}${tc.result.length > 3000 ? '\n...(truncated)' : ''}\n\`\`\`\n`
-        md += `</details>\n\n`
+        md += `<details><summary><code>${tc.name}</code> ${escMd(JSON.stringify(tc.args).slice(0,200))}</summary>\n\n\`\`\`\n${tc.result.slice(0,3000)}${tc.result.length>3000?'\n...(truncated)':''}\n\`\`\`\n</details>\n\n`
       }
     }
   }
-
-  md += `</details>`
-  return md
+  return md + '</details>'
 }
+function escMd(s) { return s.replace(/</g,'&lt;').replace(/>/g,'&gt;') }
 
-function escMd(s) {
-  return s.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-// --- 写入日志评论到 Issue ---
 function writeLogComment(issueNumber, markdown) {
-  // 查找已有日志评论（同 loop 类型），更新它；否则创建新的
-  const logMarker = markdown.match(/<!-- loop-log:(\w[-\w]*) -->/)?.[1]
+  const logMarker = markdown.match(/<!-- loop-log:([\w-]+) -->/)?.[1]
   if (!logMarker) return
-
-  try {
-    // 查找已有评论
-    const existingJson = execSync(
-      `gh issue view ${issueNumber} --json comments --jq '[.comments[] | select(.body | contains("<!-- loop-log:${logMarker} -->"))] | last | .id'`,
-      { encoding: 'utf8', timeout: 10000, cwd: REPO_ROOT }
-    ).trim()
-
-    if (existingJson && existingJson !== 'null') {
-      // 更新已有评论
-      const tmpFile = `/tmp/loop-log-${logMarker}-${issueNumber}.md`
-      writeFileSync(tmpFile, markdown, 'utf8')
-      // gh api 不支持直接编辑 comment body，用 delete + create
-      // 简化方案：直接创建新评论（覆盖旧日志）
-    }
-  } catch {
-    // 无已有评论，创建新的
-  }
-
   try {
     const tmpFile = `/tmp/loop-log-${logMarker}-${issueNumber}.md`
     writeFileSync(tmpFile, markdown, 'utf8')
-    execSync(`gh issue comment ${issueNumber} --body-file "${tmpFile}"`, {
-      encoding: 'utf8', timeout: 15000, cwd: REPO_ROOT,
-    })
-    console.log(`Log comment posted to Issue #${issueNumber}`)
-  } catch (err) {
-    console.warn(`Failed to post log comment: ${err.message}`)
-  }
+    execSync(`gh issue comment ${issueNumber} --body-file "${tmpFile}"`, { encoding: 'utf8', timeout: 15000, cwd: REPO_ROOT })
+    log(`Log comment posted`)
+  } catch (e) { log(`Log comment failed: ${e.message}`) }
 }
 
-// --- 主循环 ---
+// --- 检测是否应重试的错误 ---
+function isRetryableError(errMsg, iteration) {
+  const retryable = ['ETIMEDOUT', 'ECONNRESET', 'rate limit', '429', '503', 'timeout', 'socket hang up']
+  return retryable.some(p => errMsg.toLowerCase().includes(p.toLowerCase())) && iteration < 3
+}
+
 async function main() {
-  const opts = parseArgs()
-  const { prompt, config } = loadPrompt(opts.loop, opts.issue)
+  const opts_ = parseArgs()
+  const { prompt, config } = loadPrompt(opts_.loop, opts_.issue)
 
-  console.log(`=== Loop Runner ===`)
-  console.log(`Loop: ${opts.loop}`)
-  console.log(`Issue: #${opts.issue}`)
-  console.log(`Max iterations: ${config.maxIterations}`)
+  emit('start', { loop: opts_.loop, issue: parseInt(opts_.issue) })
+  log(`=== Loop Runner: ${opts_.loop} #${opts_.issue} ===`)
 
-  if (opts.provider) process.env.LOOP_PROVIDER = opts.provider
+  if (opts_.provider) process.env.LOOP_PROVIDER = opts_.provider
   const provider = detectProvider()
-  console.log(`Provider: ${provider.name} / ${provider.model}`)
+  emit('provider', { name: provider.name, model: provider.model })
+  log(`Provider: ${provider.name}/${provider.model}`)
 
-  const tools = getToolsForLoop(opts.loop)
-  console.log(`Tools: ${tools.map(t => t.function.name).join(', ')}`)
+  const tools = getToolsForLoop(opts_.loop)
+  const systemPrompt = buildSystemPrompt(opts_.loop, opts_.issue)
+  const messages = [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }]
 
-  const systemPrompt = buildSystemPrompt(opts.loop, opts.issue)
-  const messages = [
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: prompt },
-  ]
-
-  let iteration = 0
-  let finalResult = ''
-  let totalTokens = 0
-  const runLog = [] // 结构化日志
+  let iteration = 0, finalResult = '', totalTokens = 0, status = 'COMPLETED'
+  const runLog = [], retries = new Map()
 
   while (iteration < config.maxIterations) {
     iteration++
     const logEntry = { n: iteration, thought: '', tools: [] }
-    console.log(`\n--- Iteration ${iteration}/${config.maxIterations} ---`)
+    log(`\n--- Iteration ${iteration}/${config.maxIterations} ---`)
 
     try {
       const response = await provider.chat(messages, tools)
-
       if (response.text) {
         logEntry.thought = response.text
-        console.log(`[${provider.name}] ${response.text.slice(0, 300)}${response.text.length > 300 ? '...' : ''}`)
+        log(`[${provider.name}] ${response.text.slice(0, 200)}${response.text.length > 200 ? '...' : ''}`)
       }
-
-      if (response.usage) {
-        totalTokens += response.usage.total_tokens || response.usage.input_tokens + response.usage.output_tokens || 0
-      }
+      if (response.usage) totalTokens += response.usage.total_tokens || response.usage.input_tokens + response.usage.output_tokens || 0
 
       const assistantMsg = { role: 'assistant', content: response.text || '' }
-
-      if (response.toolCalls && response.toolCalls.length > 0) {
+      if (response.toolCalls?.length) {
         assistantMsg.tool_calls = response.toolCalls.map(tc => ({
-          id: tc.id,
-          type: 'function',
+          id: tc.id, type: 'function',
           function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
         }))
       }
-
       messages.push(assistantMsg)
 
       // 无工具调用 = 完成
-      if (!response.toolCalls || response.toolCalls.length === 0) {
+      if (!response.toolCalls?.length) {
         finalResult = response.text
-        console.log('\n=== Loop Complete ===')
+        emit('complete_pre', { iterations: iteration, tokens: totalTokens })
         break
       }
 
       // 执行工具
-      console.log(`Tool calls: ${response.toolCalls.map(tc => tc.name).join(', ')}`)
+      log(`Tools: ${response.toolCalls.map(tc => tc.name).join(', ')}`)
       for (const tc of response.toolCalls) {
-        const argsPreview = JSON.stringify(tc.arguments).slice(0, 80)
-        console.log(`  -> ${tc.name}(${argsPreview})`)
-        const result = await executeTool(tc, config)
-        const preview = result.slice(0, 200)
-        console.log(`  <- ${preview}${result.length > 200 ? '...' : ''}`)
+        emit('tool_start', { name: tc.name, args: tc.arguments })
+        log(`  -> ${tc.name}(${JSON.stringify(tc.arguments).slice(0, 80)})`)
 
+        const result = await executeTool(tc, config)
+        log(`  <- ${result.slice(0, 150)}${result.length > 150 ? '...' : ''}`)
+
+        emit('tool_done', { name: tc.name, result: result.slice(0, 3000) })
         logEntry.tools.push({ name: tc.name, args: tc.arguments, result })
 
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: result,
-        })
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: result })
       }
+      // 重置该迭代的 retry 计数
+      retries.clear()
     } catch (err) {
-      console.error(`Error at iteration ${iteration}: ${err.message}`)
+      log(`Error itr ${iteration}: ${err.message}`)
+      emit('error', { iteration, message: err.message, retryable: isRetryableError(err.message, iteration) })
+
+      // 可重试错误：自动重试一次
+      const retryCount = retries.get(iteration) || 0
+      if (isRetryableError(err.message, iteration) && retryCount < 2) {
+        retries.set(iteration, retryCount + 1)
+        log(`Retrying (${retryCount + 1}/2)…`)
+        emit('retry', { iteration, attempt: retryCount + 1 })
+        messages.push({ role: 'user', content: `An error occurred: ${err.message}. Please retry from where you left off.` })
+        continue
+      }
+
       const lastMsg = messages[messages.length - 1]
       if (lastMsg?.content?.includes('NEEDS_HUMAN') || lastMsg?.content?.includes('DONE:')) {
-        finalResult = lastMsg.content
-        break
+        finalResult = lastMsg.content; break
       }
-      if (iteration < config.maxIterations) {
-        console.log('Retrying...')
-        messages.push({ role: 'user', content: `Error occurred: ${err.message}. Please continue or report NEEDS_HUMAN if blocked.` })
-      }
+      // 不可重试：标记 needs-human
+      finalResult = `NEEDS_HUMAN: ${err.message}`
+      status = 'NEEDS_HUMAN'
+      emit('fatal_error', { message: err.message, suggestion: 'API 调用失败，请检查 API Key 或网络连接' })
+      break
     }
-
     runLog.push(logEntry)
   }
 
   if (iteration >= config.maxIterations) {
-    console.log('\n=== Max iterations reached ===')
     finalResult = 'NEEDS_HUMAN: Max iterations exceeded'
+    status = 'NEEDS_HUMAN'
+    emit('max_iterations', { iterations: iteration })
   }
-
-  console.log('\n=== FINAL RESULT ===')
-  console.log(finalResult || '(no output)')
 
   // 判断状态
-  let status = 'COMPLETED'
-  if (finalResult.includes('NEEDS_HUMAN')) status = 'NEEDS_HUMAN'
-  else if (finalResult.includes('DONE:') || finalResult.includes('PLAN_POSTED') || finalResult.includes('PR_CREATED')
-    || finalResult.includes('APPROVED') || finalResult.includes('CHANGES_REQUESTED') || finalResult.includes('DIAGNOSED')
-    || finalResult.includes('FIX_PUSHED') || finalResult.includes('DESIGN_PASSED') || finalResult.includes('REQ_PASSED')
-    || finalResult.includes('IMPL_PASSED') || finalResult.includes('VERIFIED') || finalResult.includes('GAPS_FOUND')) {
-    status = 'SUCCESS'
+  if (!status || status === 'COMPLETED') {
+    status = finalResult.includes('NEEDS_HUMAN') ? 'NEEDS_HUMAN'
+      : (finalResult.includes('PLAN_POSTED') || finalResult.includes('PR_CREATED') || finalResult.includes('APPROVED')
+        || finalResult.includes('CHANGES_REQUESTED') || finalResult.includes('DIAGNOSED') || finalResult.includes('FIX_PUSHED')
+        || finalResult.includes('DESIGN_PASSED') || finalResult.includes('REQ_PASSED') || finalResult.includes('IMPL_PASSED')
+        || finalResult.includes('VERIFIED') || finalResult.includes('GAPS_FOUND')) ? 'SUCCESS' : 'COMPLETED'
   }
 
-  console.log(`STATUS: ${status}`)
-  console.log(`Iterations: ${iteration}`)
-  console.log(`Tokens: ${totalTokens}`)
+  log(`\n=== ${status}: ${finalResult?.slice(0,200) || ''}`)
+  emit('complete', { result: finalResult?.slice(0, 300) || '', status, iterations: iteration, tokens: totalTokens })
 
-  // 写入日志评论
-  console.log('\n--- Writing log to Issue ---')
-  const logMd = buildLogMarkdown(opts, provider, runLog, totalTokens, finalResult, status)
-  writeLogComment(opts.issue, logMd)
+  // 写入日志
+  try {
+    const logMd = buildLogMarkdown(opts_.loop, provider, runLog, totalTokens, finalResult, status)
+    writeLogComment(opts_.issue, logMd)
+    emit('log_written', {})
+  } catch (e) { log(`Log write error: ${e.message}`) }
 
   process.exit(status === 'SUCCESS' ? 0 : status === 'NEEDS_HUMAN' ? 2 : 1)
 }
 
 main().catch(err => {
-  console.error('Fatal error:', err.message)
+  emit('fatal_error', { message: err.message })
+  console.error('Fatal:', err.message)
   process.exit(1)
 })

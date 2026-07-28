@@ -12,7 +12,8 @@ const LOOP_LOG_TYPES = ['planner', 'builder', 'fix-builder', 'guardian', 'diagno
 
 let issues = []
 let selectedIssue = null
-let loopLogs = {}
+let activeSSE = null
+let pipelineRunId = null
 
 // --- GitHub API ---
 async function gh(path) {
@@ -155,24 +156,27 @@ function renderActions(issue, stage, comments) {
   const labels = (issue.labels || []).map(l => l.name)
   let html = '<div class="actions">'
 
+  // 一键全流程（在 backlog 或任何阶段都可以触发）
+  html += `<button class="btn primary" data-action="auto-pipeline" data-issue="${issue.number}">⚡ 一键全流程</button>`
+
   // Planner: 需要 status:plan-requested 或 status:backlog
   if (stage === 'backlog' || stage === 'req-eval') {
-    html += `<button class="btn primary" data-action="trigger-planner" data-issue="${issue.number}">🚀 启动 Planner</button>`
+    html += `<button class="btn" data-action="trigger-loop-sse" data-loop="planner" data-issue="${issue.number}">🚀 启动 Planner</button>`
   }
 
   // 人类 Gate: plan-review → plan-approved
   if (labels.includes('status:plan-review')) {
-    html += `<button class="btn primary" data-action="approve-plan" data-issue="${issue.number}">✅ 批准方案 (plan-approved)</button>`
+    html += `<button class="btn primary" data-action="approve-plan" data-issue="${issue.number}">✅ 批准方案</button>`
   }
 
   // Builder: 需要 plan-approved
   if (labels.includes('status:plan-approved')) {
-    html += `<button class="btn primary" data-action="trigger-builder" data-issue="${issue.number}">🔨 启动 Builder</button>`
+    html += `<button class="btn" data-action="trigger-loop-sse" data-loop="builder" data-issue="${issue.number}">🔨 启动 Builder</button>`
   }
 
   // Guardian: 需要 in-review
   if (labels.includes('status:in-review')) {
-    html += `<button class="btn primary" data-action="trigger-guardian" data-issue="${issue.number}">🛡 启动 Guardian</button>`
+    html += `<button class="btn" data-action="trigger-loop-sse" data-loop="guardian" data-issue="${issue.number}">🛡 启动 Guardian</button>`
   }
 
   // 评估 Gate 按钮（在对应阶段才显示）
@@ -420,6 +424,103 @@ function renderEvalPanel(key, title, evalData, isCurrent) {
   return html
 }
 
+// --- 实时进度面板 ---
+const progressPanel = {
+  open(title = '执行中…') {
+    const el = document.querySelector('#live-progress')
+    el.classList.add('open')
+    document.querySelector('#progress-title').textContent = title
+    document.querySelector('#progress-body').innerHTML = ''
+    document.querySelector('#progress-spinner').style.display = 'inline-block'
+  },
+  close() {
+    document.querySelector('#live-progress').classList.remove('open')
+    if (activeSSE) { activeSSE.close(); activeSSE = null }
+  },
+  append(cls, text) {
+    const body = document.querySelector('#progress-body')
+    const div = document.createElement('div')
+    div.className = `line ${cls}`
+    div.textContent = text
+    body.appendChild(div)
+    body.scrollTop = body.scrollHeight
+  },
+  event(text) { this.append('event', text) },
+  stage(text) { this.append('stage', text) },
+  thought(text) { this.append('thought', `💭 ${text.slice(0, 200)}`) },
+  tool(name, args) { this.append('tool', `  ⚡ ${name}(${JSON.stringify(args).slice(0, 100)})`) },
+  result(text) { this.append('result', `  ← ${text.slice(0, 150)}`) },
+  error(text) { this.append('error', `❌ ${text}`) },
+  done() { document.querySelector('#progress-spinner').style.display = 'none' },
+}
+
+// SSE 连接
+function connectSSE(runId) {
+  if (activeSSE) { activeSSE.close(); activeSSE = null }
+
+  const es = new EventSource(`${API_BASE}/api/loop/stream/${runId}`)
+  activeSSE = es
+  pipelineRunId = runId
+
+  es.onmessage = (e) => {
+    try {
+      const data = JSON.parse(e.data)
+      switch (data.type) {
+        case 'start': progressPanel.open(`${data.loop} #${data.issue}`); break
+        case 'tool_start': progressPanel.tool(data.name, data.args); break
+        case 'tool_done': progressPanel.result(data.result || ''); break
+        case 'thought': break // thought comes in main data stream
+        case 'error': progressPanel.error(`轮次${data.iteration}: ${data.message}`); break
+        case 'retry': progressPanel.event(`🔄 自动重试 (${data.attempt}/2)...`); break
+        case 'fatal_error': progressPanel.error(data.message); progressPanel.done(); break
+        case 'complete': progressPanel.event(`✅ 完成 (${data.iterations}轮, ${data.tokens}tokens)`); progressPanel.done(); break
+        case 'log_written': progressPanel.event('📝 日志已写入 Issue'); break
+      }
+    } catch {}
+  }
+
+  es.addEventListener('human_gate', (e) => {
+    const data = JSON.parse(e.data)
+    progressPanel.stage(`⏸️ 暂停：需要人类确认「${data.label}」`)
+    progressPanel.event(`请在 GitHub 上给 Issue #${data.issue} 添加 ${data.triggerLabel} 标签，或在控制台点击「批准方案」按钮`)
+    progressPanel.done()
+  })
+
+  es.addEventListener('stage_start', (e) => {
+    const data = JSON.parse(e.data)
+    progressPanel.stage(`▶️ ${data.label || data.stage}`)
+    document.querySelector('#progress-spinner').style.display = 'inline-block'
+  })
+
+  es.addEventListener('stage_done', (e) => {
+    const data = JSON.parse(e.data)
+    if (data.exitCode === 0) progressPanel.event(`  ✅ ${data.stage} 完成`)
+    else progressPanel.error(`  ❌ ${data.stage} 失败 (exit ${data.exitCode})`)
+  })
+
+  es.addEventListener('pipeline_paused', (e) => {
+    progressPanel.stage('⏸️ Pipeline 暂停 — 需人类介入')
+    progressPanel.done()
+  })
+
+  es.addEventListener('pipeline_done', (e) => {
+    progressPanel.stage('🏁 Pipeline 全部完成')
+    progressPanel.done()
+    setTimeout(tick, 2000)
+  })
+
+  es.addEventListener('run_done', () => {
+    progressPanel.done()
+    setTimeout(tick, 2000)
+  })
+
+  es.onerror = () => {
+    progressPanel.done()
+  }
+
+  return es
+}
+
 // --- Action button handlers ---
 function bindActionButtons() {
   document.querySelectorAll('.btn[data-action]').forEach(btn => {
@@ -434,6 +535,33 @@ function bindActionButtons() {
       try {
         let result
         switch (action) {
+          case 'auto-pipeline': {
+            const res = await localAPI('POST', '/api/pipeline/auto', { issue: issueNum })
+            if (res.ok) {
+              progressPanel.open(`⚡ 全流程 Pipeline #${issueNum}`)
+              connectSSE(res.runId)
+              toast('全流程已启动 — 实时进度面板已打开', 'ok')
+            } else {
+              toast(res.error || '启动失败', 'err')
+            }
+            btn.disabled = false
+            btn.textContent = '⚡ 一键全流程'
+            return // 不自动刷新，SSE 会在完成时触发
+          }
+          case 'trigger-loop-sse': {
+            const loopName = btn.dataset.loop
+            const res = await localAPI('POST', '/api/loop/run', { loop: loopName, issue: issueNum })
+            if (res.ok) {
+              progressPanel.open(`${loopName} #${issueNum}`)
+              connectSSE(res.runId)
+              toast(`${loopName} 已启动 — 实时进度面板已打开`, 'ok')
+            } else {
+              toast(res.error || '启动失败', 'err')
+            }
+            btn.disabled = false
+            btn.textContent = btn.textContent.replace('…处理中', '')
+            return
+          }
           case 'trigger-planner': {
             result = await localAPI('POST', '/api/label/add', { issue: issueNum, label: 'status:plan-requested' })
             if (result.ok) {
@@ -584,6 +712,9 @@ document.addEventListener('click', async (e) => {
     return
   }
 })
+
+// --- Progress panel close ---
+document.querySelector('#progress-close').addEventListener('click', () => progressPanel.close())
 
 // --- Event handlers ---
 document.querySelector('#issues-panel').addEventListener('click', async (e) => {
