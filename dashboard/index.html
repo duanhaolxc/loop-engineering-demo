@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loop Engineering Demo Board</title>
+    <style>
+      :root {
+        --col: #f6f8fa;
+        --border: #d0d7de;
+        --blue: #1d76db;
+        --green: #1a7f37;
+        --red: #cf222e;
+        --yellow: #9a6700;
+        --purple: #8250df;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #1f2328; }
+      header {
+        padding: 12px 20px; border-bottom: 1px solid var(--border);
+        display: flex; align-items: center; gap: 16px;
+        position: sticky; top: 0; background: #fff; z-index: 10;
+      }
+      header h1 { font-size: 18px; font-weight: 600; }
+      #updated { color: #57606a; font-size: 12px; }
+      #loops { display: flex; gap: 8px; margin-left: auto; }
+      .loop {
+        padding: 4px 12px; border-radius: 12px; border: 1px solid var(--border);
+        font-size: 12px; font-weight: 500; color: #57606a;
+        transition: all .2s;
+      }
+      .loop.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+      .loop.done { background: #dafbe1; color: var(--green); border-color: var(--green); }
+      .loop.failed { background: #ffebe9; color: var(--red); border-color: var(--red); }
+
+      #board { display: flex; gap: 10px; padding: 14px 20px; overflow-x: auto; min-height: 200px; }
+      .lane { min-width: 210px; background: var(--col); border-radius: 8px; padding: 8px; }
+      .lane h2 { font-size: 12px; font-weight: 600; margin: 2px 6px 8px; color: #57606a; text-transform: capitalize; }
+      .card {
+        background: #fff; border: 1px solid var(--border); border-radius: 6px;
+        padding: 10px; margin-bottom: 6px; cursor: pointer; transition: box-shadow .15s;
+      }
+      .card:hover { box-shadow: 0 1px 4px rgba(0,0,0,.12); border-color: var(--blue); }
+      .card .num { color: #57606a; font-size: 11px; font-weight: 500; }
+      .card .title { font-size: 13px; margin-top: 2px; }
+
+      #detail {
+        position: fixed; right: 0; top: 0; bottom: 0; width: 440px;
+        background: #fff; border-left: 1px solid var(--border);
+        padding: 20px; overflow-y: auto; display: none; z-index: 20; box-shadow: -4px 0 12px rgba(0,0,0,.06);
+      }
+      #detail.open { display: block; }
+      #close {
+        float: right; background: none; border: 1px solid var(--border);
+        border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 14px;
+      }
+      .evidence {
+        border-left: 3px solid var(--blue); padding: 8px 12px; margin: 8px 0;
+        font-size: 13px; background: #f6f8fa; border-radius: 0 4px 4px 0;
+      }
+      .evidence .kind { font-weight: 600; color: #1f2328; margin-bottom: 2px; }
+      .evidence .text { color: #57606a; }
+      .evidence a { color: var(--blue); font-size: 12px; text-decoration: none; }
+      .evidence a:hover { text-decoration: underline; }
+
+      #empty-state {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 60px 20px; color: #57606a;
+      }
+      #empty-state h3 { font-size: 16px; margin-bottom: 8px; }
+      #empty-state p { font-size: 13px; }
+
+      @media (max-width: 768px) {
+        #detail { width: 100vw; }
+        .lane { min-width: 160px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Loop Engineering Demo</h1>
+      <span id="updated"></span>
+      <div id="loops">
+        <span class="loop" data-loop="planner-loop">Planner</span>
+        <span class="loop" data-loop="builder-loop">Builder</span>
+        <span class="loop" data-loop="guardian-loop">Guardian</span>
+      </div>
+    </header>
+    <div id="board">
+      <div id="empty-state"><h3>加载中…</h3><p>正在从 GitHub 获取 Issue 状态</p></div>
+    </div>
+    <aside id="detail"><button id="close">&times;</button><div id="detail-body"></div></aside>
+    <script src="/config.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
