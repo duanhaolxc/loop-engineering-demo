@@ -99,6 +99,10 @@ export const LOOP_TOOLS = {
   'fix-builder': ['read_file', 'write_file', 'edit_file', 'grep', 'glob', 'run_bash'],
   guardian: ['read_file', 'grep', 'glob', 'run_bash'],
   'diagnostic-evaluator': ['read_file', 'grep', 'glob', 'run_bash'],
+  'requirements-evaluator': ['read_file', 'grep', 'glob', 'run_bash'],
+  'design-evaluator': ['read_file', 'grep', 'glob', 'run_bash'],
+  'implementation-evaluator': ['read_file', 'grep', 'glob', 'run_bash'],
+  'verification-evaluator': ['read_file', 'grep', 'glob', 'run_bash'],
 }
 
 // 获取指定 Loop 可用的工具

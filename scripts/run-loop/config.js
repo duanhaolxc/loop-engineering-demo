@@ -55,6 +55,39 @@ export const LOOP_CONFIG = {
     maxIterations: 20,
     timeoutMs: 10 * 60 * 1000,
   },
+  // 四个评估 Gate
+  'requirements-evaluator': {
+    promptFile: '.claude/evaluators/requirements-evaluator.md',
+    allowedBash: ['gh issue view', 'gh issue comment', 'gh issue edit', 'gh api', 'ls', 'cat', 'find'],
+    maxIterations: 12,
+    timeoutMs: 5 * 60 * 1000,
+  },
+  'design-evaluator': {
+    promptFile: '.claude/evaluators/design-evaluator.md',
+    allowedBash: ['gh issue view', 'gh issue comment', 'gh issue edit', 'gh api', 'ls', 'cat'],
+    maxIterations: 15,
+    timeoutMs: 8 * 60 * 1000,
+  },
+  'implementation-evaluator': {
+    promptFile: '.claude/evaluators/implementation-evaluator.md',
+    allowedBash: [
+      'gh issue view', 'gh issue comment', 'gh issue edit',
+      'gh pr view', 'gh pr list', 'gh pr diff', 'gh pr checks',
+      'gh api', 'ls', 'cat',
+    ],
+    maxIterations: 18,
+    timeoutMs: 8 * 60 * 1000,
+  },
+  'verification-evaluator': {
+    promptFile: '.claude/evaluators/verification-evaluator.md',
+    allowedBash: [
+      'gh issue view', 'gh issue comment', 'gh issue edit',
+      'gh pr view', 'gh pr list', 'gh pr diff', 'gh pr checks',
+      'gh api', 'npm test', 'ls', 'cat', 'cd',
+    ],
+    maxIterations: 25,
+    timeoutMs: 10 * 60 * 1000,
+  },
 }
 
 // 系统提示：告诉模型它是哪个 Loop，工作方式是什么

@@ -175,6 +175,17 @@ function renderActions(issue, stage, comments) {
     html += `<button class="btn primary" data-action="trigger-guardian" data-issue="${issue.number}">🛡 启动 Guardian</button>`
   }
 
+  // 评估 Gate 按钮（在对应阶段才显示）
+  if (labels.includes('status:plan-review') || labels.includes('status:plan-approved')) {
+    html += `<button class="btn" data-action="trigger-eval" data-eval="design-evaluator" data-issue="${issue.number}">🔬 设计评估</button>`
+  }
+  if (labels.includes('status:review-passed') || labels.includes('status:in-review')) {
+    html += `<button class="btn" data-action="trigger-eval" data-eval="implementation-evaluator" data-issue="${issue.number}">📊 实现评估</button>`
+  }
+  if (labels.includes('status:review-passed') || labels.includes('impl-passed') || labels.includes('review-passed')) {
+    html += `<button class="btn primary" data-action="trigger-eval" data-eval="verification-evaluator" data-issue="${issue.number}">✅ 最终验证</button>`
+  }
+
   // 退回操作
   if (labels.includes('status:plan-review') || labels.includes('status:plan-approved')) {
     html += `<button class="btn danger" data-action="reset-backlog" data-issue="${issue.number}">↩ 退回 backlog</button>`
@@ -448,6 +459,12 @@ function bindActionButtons() {
           case 'trigger-guardian': {
             result = await localAPI('POST', '/api/loop/run', { loop: 'guardian', issue: issueNum })
             if (result.ok) toast('Guardian 已启动，等待约 60s 后刷新页面', 'ok')
+            break
+          }
+          case 'trigger-eval': {
+            const evaluator = btn.dataset.eval
+            result = await localAPI('POST', '/api/loop/run', { loop: evaluator, issue: issueNum })
+            if (result.ok) toast(`${evaluator} 已启动，等待约 30-60s 后刷新页面查看评估结果`, 'ok')
             break
           }
           case 'reset-backlog': {
