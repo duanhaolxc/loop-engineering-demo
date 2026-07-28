@@ -1,4 +1,5 @@
 const { repo, token } = window.DEMO_CONFIG
+const API_BASE = window.DEMO_CONFIG.apiBase || ''
 
 const headers = {
   authorization: `Bearer ${token}`,
@@ -7,10 +8,13 @@ const headers = {
 }
 
 const EVAL_TYPES = ['requirements', 'design', 'implementation', 'verification', 'diagnostic']
+const LOOP_LOG_TYPES = ['planner', 'builder', 'fix-builder', 'guardian', 'diagnostic-evaluator']
 
 let issues = []
 let selectedIssue = null
+let loopLogs = {}
 
+// --- GitHub API ---
 async function gh(path) {
   const url = `https://api.github.com/repos/${repo}${path}`
   const res = await fetch(url, { headers })
@@ -25,42 +29,62 @@ async function gh(path) {
   return res.json()
 }
 
+// --- Local API (console-server) ---
+async function localAPI(method, path, body) {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const data = await res.json()
+    return data
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
+}
+
+// --- Toast ---
+function toast(msg, type = 'ok') {
+  const el = document.querySelector('#toast')
+  el.textContent = msg
+  el.className = `show ${type}`
+  setTimeout(() => { el.className = '' }, 3000)
+}
+
 // --- Parse evaluation from comment body ---
 function parseEval(body) {
   if (!body) return null
   const result = {}
-  // extract evaluator type
   const typeMatch = body.match(/<!-- evaluator:(\w+) -->/)
   if (typeMatch) result.type = typeMatch[1]
-
-  // extract verdict
   const verdictMatch = body.match(/(?:评估结论|综合结论|诊断结论)[：:]\s*(.+)/)
   if (verdictMatch) result.verdict = verdictMatch[1].trim()
-
-  // extract scores
   const scores = {}
-  const scoreRegex = /^\|?\s*(?:清晰度|完整性|可行性|可验证性|Scope 明确度|Non-scope 完整性|实现路径|Edge case|依赖风险|Scope 覆盖|Non-scope 越界|测试质量|代码质量|证据引用|独立验证|CI 证据|证据链完整度|评估一致性|Gate 合规性|回归风险|综合)\s*\|?\s*(\d+(?:\.\d+)?)\/10/gm
-  // simpler: extract any X/10 scores
   const dimRegex = /(?:清晰度|完整性|可行性|可验证性|Scope 明确度|Non-scope 完整性|实现路径|Edge case|依赖风险|Scope 覆盖|Non-scope 越界|测试质量|代码质量|证据引用|独立验证|CI 证据|证据链完整度|评估一致性|Gate 合规性|回归风险|综合)\s*\|\s*(\d+(?:\.\d+)?)\/10/gi
   let m
   while ((m = dimRegex.exec(body)) !== null) {
-    const dim = m[0].split('|')[0]?.trim() || m[0].match(/^[^\d|]+/)[0].trim()
+    const dim = m[0].split('|')[0]?.trim() || ''
     scores[dim] = parseFloat(m[1])
   }
   result.scores = scores
-
-  // extract confidence (for diagnostic)
-  const confMatch = body.match(/置信度.*?([🟢🟡🔴])\s*(高|中|低)/)
-  if (confMatch) result.confidence = confMatch[0]
-
-  // extract overall numeric score
   const overallMatch = body.match(/综合.*?(\d+(?:\.\d+)?)\/10/)
   if (overallMatch) result.overall = parseFloat(overallMatch[1])
-
   return result
 }
 
-// --- Determine pipeline stage for an issue ---
+// --- Parse loop log from comment ---
+function parseLoopLog(body) {
+  if (!body) return null
+  const match = body.match(/<!-- loop-log:([\w-]+) -->/)
+  if (!match) return null
+  const type = match[1]
+  // extract summary info
+  const summaryMatch = body.match(/<summary>(.+?)<\/summary>/)
+  return { type, summary: summaryMatch?.[1] || type, html: body, raw: body }
+}
+
+// --- Pipeline stage ---
 function getPipelineStage(issue, comments) {
   const labels = (issue.labels || []).map(l => l.name)
   const commentText = comments.map(c => c.body || '').join('\n')
@@ -95,10 +119,11 @@ function renderIssues() {
     const labels = (i.labels || []).map(l => l.name)
     const statusLabel = labels.find(l => l.startsWith('status:'))?.replace('status:', '') || 'backlog'
     const sel = selectedIssue?.number === i.number ? ' selected' : ''
+    const statusClass = statusLabel === 'review-passed' ? 'ok' : statusLabel === 'needs-human' || statusLabel === 'blocked' ? 'err' : 'warn'
     return `<div class="issue-card${sel}" data-number="${i.number}">
       <div class="num">#${i.number}</div>
       <div class="title">${esc(i.title)}</div>
-      <div class="status"><span class="badge ok">${statusLabel}</span></div>
+      <div class="status"><span class="badge ${statusClass}">${statusLabel}</span></div>
     </div>`
   }).join('')
 }
@@ -120,7 +145,98 @@ function renderStages(stage) {
   }
 }
 
-// --- Render detail for selected issue ---
+// --- Action buttons ---
+function renderActions(issue, stage, comments) {
+  const labels = (issue.labels || []).map(l => l.name)
+  let html = '<div class="actions">'
+
+  // Planner: 需要 status:plan-requested 或 status:backlog
+  if (stage === 'backlog' || stage === 'req-eval') {
+    html += `<button class="btn primary" data-action="trigger-planner" data-issue="${issue.number}">🚀 启动 Planner</button>`
+  }
+
+  // 人类 Gate: plan-review → plan-approved
+  if (labels.includes('status:plan-review')) {
+    html += `<button class="btn primary" data-action="approve-plan" data-issue="${issue.number}">✅ 批准方案 (plan-approved)</button>`
+  }
+
+  // Builder: 需要 plan-approved
+  if (labels.includes('status:plan-approved')) {
+    html += `<button class="btn primary" data-action="trigger-builder" data-issue="${issue.number}">🔨 启动 Builder</button>`
+  }
+
+  // Guardian: 需要 in-review
+  if (labels.includes('status:in-review')) {
+    html += `<button class="btn primary" data-action="trigger-guardian" data-issue="${issue.number}">🛡 启动 Guardian</button>`
+  }
+
+  // 退回操作
+  if (labels.includes('status:plan-review') || labels.includes('status:plan-approved')) {
+    html += `<button class="btn danger" data-action="reset-backlog" data-issue="${issue.number}">↩ 退回 backlog</button>`
+  }
+
+  if (html === '<div class="actions">') html += '<span style="font-size:11px;color:var(--muted)">当前阶段无可执行操作</span>'
+  html += '</div>'
+  return html
+}
+
+// --- Log viewer ---
+function renderLogs(comments) {
+  const logs = []
+  for (const c of comments) {
+    if (!c.body) continue
+    for (const t of LOOP_LOG_TYPES) {
+      if (c.body.includes(`<!-- loop-log:${t} -->`)) {
+        logs.push(parseLoopLog(c.body))
+      }
+    }
+  }
+  if (logs.length === 0) return ''
+
+  let html = '<div class="log-viewer"><h4>📋 执行日志</h4>'
+  for (const log of logs) {
+    html += `<div class="log-entry">
+      <details>
+        <summary>${esc(log.summary)}</summary>
+        <div class="log-body">${renderLogContent(log.raw)}</div>
+      </details>
+    </div>`
+  }
+  html += '</div>'
+  return html
+}
+
+function renderLogContent(raw) {
+  // Extract iteration blocks
+  const iterRegex = /### 轮次 (\d+)\s*\n((?:.*(?:\n|$))(?:(?!### 轮次|<\/details>)))*/g
+  let html = ''
+  let m
+  while ((m = iterRegex.exec(raw)) !== null) {
+    const n = m[1]
+    const content = m[2] || ''
+    html += `<div class="log-iter"><h5>轮次 ${n}</h5>`
+
+    // thought
+    const thoughtMatch = content.match(/<blockquote>(.*?)<\/blockquote>/s)
+    if (thoughtMatch) {
+      html += `<blockquote>${thoughtMatch[1]}</blockquote>`
+    }
+
+    // tools
+    const toolRegex = /<details><summary><code>(\w+)<\/code>\s*(.*?)<\/summary>\s*```\s*\n([\s\S]*?)```\s*<\/details>/g
+    let tm
+    while ((tm = toolRegex.exec(content)) !== null) {
+      html += `<div class="log-tool">
+        <details><summary><code>${esc(tm[1])}</code> ${esc(tm[2].slice(0, 80))}</summary>
+        <pre>${esc(tm[3].slice(0, 2000))}</pre></details>
+      </div>`
+    }
+    html += '</div>'
+  }
+  return html || raw.replace(/<[^>]+>/g, '').slice(0, 500)
+}
+
+// --- Render detail ---
 async function renderDetail(issue) {
   const detail = document.querySelector('#detail')
   detail.innerHTML = '<div id="loading">加载中…</div>'
@@ -145,10 +261,8 @@ async function renderDetail(issue) {
       }
     }
 
-    // check plan existence
     const planComment = comments.findLast(c => c.body?.includes('<!-- planner:plan -->'))
 
-    // Check guardian review
     let guardianReview = null
     if (pr) {
       try {
@@ -161,8 +275,10 @@ async function renderDetail(issue) {
       } catch { pr.checks = [] }
     }
 
-    // --- Build HTML ---
     let html = `<h2>#${issue.number} ${esc(issue.title)}</h2>`
+
+    // Actions
+    html += renderActions(issue, stage, comments)
 
     // Pipeline step indicators
     const stepOrder = [
@@ -177,28 +293,23 @@ async function renderDetail(issue) {
     html += '<div class="pipeline-bar">'
     for (const s of stepOrder) {
       let cls = ''
-      if (s.key === 'plan') {
-        cls = planComment ? 'done' : (stage === 'plan' ? 'current' : '')
-      } else {
+      if (s.key === 'plan') cls = planComment ? 'done' : (stage === 'plan' ? 'current' : '')
+      else {
         const e = evals[s.key]
         if (e) {
           const v = e.parsed?.verdict || ''
-          if (v.includes('通过') || v.includes('可合并') || v.includes('清晰') || v.includes('DIAGNOSED')) cls = 'done'
-          else if (v.includes('有缺口') || v.includes('需修改') || v.includes('需补充')) cls = 'current'
+          if (v.includes('通过') || v.includes('清晰') || v.includes('可合并') || v.includes('DIAGNOSED') || v.includes('APPROVED')) cls = 'done'
+          else if (v.includes('有缺口') || v.includes('需修改') || v.includes('需补充') || v.includes('需改进')) cls = 'current'
           else if (v.includes('驳回') || v.includes('阻断') || v.includes('不可')) cls = 'blocked'
           else cls = 'done'
-        } else if (s.key === 'build') {
-          cls = pr ? 'done' : (stage === 'build' ? 'current' : '')
-        } else {
-          cls = stage === s.key.replace('implementation', 'impl-eval').replace('diagnostic', 'diagnose')
-            .replace('requirements', 'req-eval').replace('design', 'design-eval') ? 'current' : ''
-        }
+        } else if (s.key === 'build') cls = pr ? 'done' : (stage === 'build' ? 'current' : '')
+        else cls = ''
       }
       html += `<div class="pipe-step ${cls}">${s.icon} ${s.label}</div>`
     }
     html += '</div>'
 
-    // Evaluation panels grid
+    // Evaluation panels
     html += '<div class="eval-grid">'
     html += renderEvalPanel('requirements', '需求评估', evals.requirements, !evals.requirements && stage === 'req-eval')
     html += renderEvalPanel('design', '设计评估', evals.design, !evals.design && stage === 'design-eval')
@@ -206,54 +317,25 @@ async function renderDetail(issue) {
     html += renderEvalPanel('verification', '最终验证', evals.verification, !evals.verification && stage === 'verify')
     html += '</div>'
 
-    // Feedback loop panel
+    // Feedback loop
     if (evals.diagnostic || stage === 'diagnose') {
-      html += '<div class="feedback-loop">'
-      html += '<h4>🔄 验证反馈闭环</h4>'
-      if (evals.verification?.parsed && evals.verification.parsed.verdict?.includes('有缺口')) {
-        html += `<div style="margin-bottom:6px">验证发现缺口 → <span style="color:var(--orange)">自动触发诊断</span></div>`
-      }
+      html += '<div class="feedback-loop"><h4>🔄 验证反馈闭环</h4>'
       if (evals.diagnostic) {
-        const d = evals.diagnostic.parsed
         html += `<div><strong>诊断报告</strong> <a href="${evals.diagnostic.html_url}" target="_blank">查看 →</a></div>`
-        if (d?.verdict) html += `<div style="font-size:12px;color:var(--muted)">${esc(d.verdict)}</div>`
-        if (d?.confidence) html += `<div style="font-size:12px;margin-top:2px">置信度: ${d.confidence}</div>`
-
-        // check if fix was applied after diagnostic
-        const fixComment = comments.findLast(c => c.body?.includes('<!-- fix-record -->'))
-        if (fixComment) {
-          html += `<div style="margin-top:8px"><strong>修复记录</strong> <a href="${fixComment.html_url}" target="_blank">查看 →</a></div>`
-          const lines = (fixComment.body || '').split('\n').filter(l => l.includes('|') && !l.includes('--|'))
-          for (const line of lines.slice(0, 5)) {
-            html += `<div style="font-size:11px;color:var(--muted)">${esc(line.trim())}</div>`
-          }
-        }
-      } else if (stage === 'diagnose') {
-        html += '<div style="color:var(--yellow)">⏳ 等待诊断评估器分析失败原因…</div>'
+        if (evals.diagnostic.parsed?.confidence) html += `<div style="margin-top:2px;font-size:12px;color:var(--muted)">置信度: ${evals.diagnostic.parsed.confidence}</div>`
       }
       html += '</div>'
     }
 
     // Evidence timeline
     html += '<div class="timeline" style="margin-top:16px"><h4 style="font-size:13px;margin-bottom:8px;color:var(--muted)">证据链时间线</h4>'
-    const timelineItems = []
-
-    // issue created
-    timelineItems.push({ kind: 'Issue 创建', at: issue.created_at, url: issue.html_url, text: issue.title, cls: '' })
-
-    // evaluation comments
+    const timelineItems = [{ kind: 'Issue 创建', at: issue.created_at, url: issue.html_url, text: issue.title, cls: '' }]
     for (const c of comments) {
       if (!c.body) continue
       for (const t of EVAL_TYPES) {
         if (c.body.includes(`<!-- evaluator:${t} -->`)) {
           const labels = { requirements: '需求评估', design: '设计评估', implementation: '实现评估', verification: '验证评估', diagnostic: '诊断报告' }
-          timelineItems.push({
-            kind: labels[t],
-            at: c.created_at,
-            url: c.html_url,
-            text: (evals[t]?.parsed?.verdict || '') + (evals[t]?.parsed?.overall ? ` (${evals[t].parsed.overall}/10)` : ''),
-            cls: t === 'diagnostic' ? 'diagnostic' : 'evidence',
-          })
+          timelineItems.push({ kind: labels[t], at: c.created_at, url: c.html_url, text: (evals[t]?.parsed?.verdict || ''), cls: t === 'diagnostic' ? 'diagnostic' : 'evidence' })
         }
       }
       if (c.body.includes('<!-- planner:plan -->')) {
@@ -263,39 +345,26 @@ async function renderDetail(issue) {
         timelineItems.push({ kind: '修复记录', at: c.created_at, url: c.html_url, text: '诊断驱动修复', cls: 'fix' })
       }
     }
-
     if (pr) {
       timelineItems.push({ kind: 'Builder PR', at: pr.created_at, url: pr.html_url, text: pr.title, cls: 'evidence' })
       for (const check of (pr.checks || [])) {
-        timelineItems.push({
-          kind: `CI: ${check.name}`,
-          at: check.completed_at || check.started_at,
-          url: check.html_url,
-          text: `${check.conclusion || check.status}`,
-          cls: check.conclusion === 'success' ? 'evidence' : 'diagnostic',
-        })
+        timelineItems.push({ kind: `CI: ${check.name}`, at: check.completed_at || check.started_at, url: check.html_url, text: `${check.conclusion || check.status}`, cls: check.conclusion === 'success' ? 'evidence' : 'diagnostic' })
       }
     }
     if (guardianReview) {
-      timelineItems.push({
-        kind: 'Guardian Review',
-        at: guardianReview.submitted_at,
-        url: guardianReview.html_url,
-        text: guardianReview.state,
-        cls: 'evidence',
-      })
+      timelineItems.push({ kind: 'Guardian Review', at: guardianReview.submitted_at, url: guardianReview.html_url, text: guardianReview.state, cls: 'evidence' })
     }
-
     timelineItems.sort((a, b) => new Date(a.at) - new Date(b.at))
     for (const item of timelineItems) {
-      html += `<div class="timeline-item ${item.cls}">
-        <span class="ts">${fmtTime(item.at)}</span>
-        <div><strong>${esc(item.kind)}</strong> ${esc(item.text)} <a href="${item.url}" target="_blank">→</a></div>
-      </div>`
+      html += `<div class="timeline-item ${item.cls}"><span class="ts">${fmtTime(item.at)}</span><div><strong>${esc(item.kind)}</strong> ${esc(item.text)} <a href="${item.url}" target="_blank">→</a></div></div>`
     }
     html += '</div>'
 
+    // Log viewer
+    html += renderLogs(comments)
+
     detail.innerHTML = html
+    bindActionButtons()
   } catch (e) {
     detail.innerHTML = `<div class="empty-state">加载失败: ${esc(e.message)}</div>`
   }
@@ -303,58 +372,116 @@ async function renderDetail(issue) {
 
 function renderEvalPanel(key, title, evalData, isCurrent) {
   const dot = evalData?.parsed
-    ? (evalData.parsed.verdict?.match(/通过|清晰|可合并|DIAGNOSED/) ? 'pass'
+    ? (evalData.parsed.verdict?.match(/通过|清晰|可合并|DIAGNOSED|APPROVED/) ? 'pass'
       : evalData.parsed.verdict?.match(/有缺口|需修改|需补充|需改进/) ? 'warn' : 'fail')
     : (isCurrent ? 'warn' : 'idle')
   const dotLabel = dot === 'pass' ? '🟢' : dot === 'warn' ? '🟡' : dot === 'fail' ? '🔴' : '⚪'
 
-  let html = `<div class="eval-panel">
-    <h4><span class="dot ${dot}"></span> ${dotLabel} ${title}</h4>`
-
+  let html = `<div class="eval-panel"><h4><span class="dot ${dot}"></span> ${dotLabel} ${title}</h4>`
   if (evalData) {
     html += `<a href="${evalData.html_url}" target="_blank" style="font-size:11px;color:var(--blue);display:block;margin-bottom:6px">查看原始报告 →</a>`
-    if (evalData.parsed?.verdict) {
-      html += `<div style="font-size:12px;margin-bottom:4px;color:var(--text)">${esc(evalData.parsed.verdict)}</div>`
-    }
+    if (evalData.parsed?.verdict) html += `<div style="font-size:12px;margin-bottom:4px;color:var(--text)">${esc(evalData.parsed.verdict)}</div>`
     if (evalData.parsed?.overall) {
       const pct = evalData.parsed.overall * 10
       const barColor = pct >= 70 ? 'green' : pct >= 40 ? 'yellow' : 'red'
       html += `<div style="font-size:32px;font-weight:700;margin:4px 0">${evalData.parsed.overall}<span style="font-size:16px;color:var(--muted)">/10</span></div>
-        <div style="background:var(--border);height:6px;border-radius:3px;margin:4px 0 8px">
-          <div class="score-bar ${barColor}" style="width:${pct}%;height:100%;border-radius:3px"></div>
-        </div>`
+        <div style="background:var(--border);height:6px;border-radius:3px;margin:4px 0 8px"><div class="score-bar ${barColor}" style="width:${pct}%;height:100%;border-radius:3px"></div></div>`
     }
     if (evalData.parsed?.scores && Object.keys(evalData.parsed.scores).length > 0) {
       html += '<table class="eval-table">'
       for (const [dim, score] of Object.entries(evalData.parsed.scores)) {
-        const pct = score * 10
         const barColor = score >= 7 ? 'green' : score >= 4 ? 'yellow' : 'red'
-        html += `<tr><td>${esc(dim)}</td><td><span class="score-bar ${barColor}" style="width:${pct}px"></span> ${score}/10</td></tr>`
+        html += `<tr><td>${esc(dim)}</td><td><span class="score-bar ${barColor}" style="width:${score * 10}px"></span> ${score}/10</td></tr>`
       }
       html += '</table>'
     }
-    if (evalData.parsed?.confidence) {
-      html += `<div style="margin-top:6px;font-size:12px;color:var(--muted)">诊断置信度: ${evalData.parsed.confidence}</div>`
-    }
   } else if (isCurrent) {
-    html += `<div style="color:var(--yellow);font-size:12px">⏳ 等待评估…</div>
-      <div style="font-size:11px;color:var(--muted);margin-top:4px">对应 label 触发后自动运行</div>`
+    html += `<div style="color:var(--yellow);font-size:12px">⏳ 等待评估…</div>`
   } else {
     html += `<div style="color:var(--muted);font-size:12px">尚未进入此阶段</div>`
   }
-
   html += '</div>'
   return html
 }
 
-// --- Update connection status ---
+// --- Action button handlers ---
+function bindActionButtons() {
+  document.querySelectorAll('.btn[data-action]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      const action = btn.dataset.action
+      const issueNum = parseInt(btn.dataset.issue)
+
+      btn.disabled = true
+      btn.textContent = '…处理中'
+
+      try {
+        let result
+        switch (action) {
+          case 'trigger-planner': {
+            result = await localAPI('POST', '/api/label/add', { issue: issueNum, label: 'status:plan-requested' })
+            if (result.ok) {
+              result = await localAPI('POST', '/api/loop/run', { loop: 'planner', issue: issueNum })
+              if (result.ok) toast('Planner 已启动，等待约 60s 后刷新页面查看日志和方案', 'ok')
+            }
+            break
+          }
+          case 'approve-plan': {
+            result = await localAPI('POST', '/api/label/add', { issue: issueNum, label: 'status:plan-approved' })
+            if (result.ok) {
+              result = await localAPI('POST', '/api/label/remove', { issue: issueNum, label: 'status:plan-review' })
+              toast('方案已批准！点击「启动 Builder」继续', 'ok')
+            }
+            break
+          }
+          case 'trigger-builder': {
+            result = await localAPI('POST', '/api/label/remove', { issue: issueNum, label: 'status:plan-approved' })
+            result = await localAPI('POST', '/api/loop/run', { loop: 'builder', issue: issueNum })
+            if (result.ok) toast('Builder 已启动，等待约 60-120s 后刷新页面', 'ok')
+            break
+          }
+          case 'trigger-guardian': {
+            result = await localAPI('POST', '/api/loop/run', { loop: 'guardian', issue: issueNum })
+            if (result.ok) toast('Guardian 已启动，等待约 60s 后刷新页面', 'ok')
+            break
+          }
+          case 'reset-backlog': {
+            const labels = (selectedIssue?.labels || []).map(l => l.name)
+            for (const l of labels) {
+              if (l.startsWith('status:') && l !== 'status:backlog') {
+                await localAPI('POST', '/api/label/remove', { issue: issueNum, label: l })
+              }
+            }
+            await localAPI('POST', '/api/label/add', { issue: issueNum, label: 'status:backlog' })
+            toast('已退回 backlog', 'ok')
+            break
+          }
+        }
+        if (result && !result.ok) {
+          toast(result.error || '操作失败，请检查控制台服务器是否启动', 'err')
+        }
+      } catch (err) {
+        toast(`操作失败: ${err.message}`, 'err')
+      }
+
+      btn.disabled = false
+      btn.textContent = btn.textContent.replace('…处理中', '')
+
+      // 等待 2 秒后刷新
+      if (btn.dataset.action?.includes('trigger')) {
+        setTimeout(() => { if (selectedIssue) renderDetail(selectedIssue) }, 3000)
+      } else {
+        setTimeout(() => { if (selectedIssue) renderDetail(selectedIssue) }, 1000)
+      }
+    })
+  })
+}
+
+// --- Status ---
 function updateStatus(ok, msg) {
   const el = document.querySelector('#conn-status')
-  if (ok) {
-    el.className = 'badge ok'; el.textContent = '已连接'
-  } else {
-    el.className = 'badge err'; el.textContent = msg || '连接失败'
-  }
+  if (ok) { el.className = 'badge ok'; el.textContent = '已连接' }
+  else { el.className = 'badge err'; el.textContent = msg || '错误' }
 }
 
 // --- Main tick ---
@@ -366,7 +493,6 @@ async function tick() {
     updateStatus(true)
     document.querySelector('#updated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN')}`
 
-    // re-render detail if selected issue data changed
     if (selectedIssue) {
       const fresh = issues.find(i => i.number === selectedIssue.number)
       if (fresh) {

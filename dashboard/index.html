@@ -110,6 +110,59 @@
     #loading { text-align: center; padding: 40px; color: var(--muted); }
     .empty-state { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
     .empty-state code { background: var(--surface); padding: 2px 6px; border-radius: 3px; }
+
+    /* 操作按钮 */
+    .actions { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+    .btn {
+      padding: 5px 14px; border-radius: 6px; font-size: 12px; font-weight: 500;
+      cursor: pointer; border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); transition: all .15s;
+    }
+    .btn:hover { border-color: var(--blue); color: var(--blue); }
+    .btn.primary { background: #1f3a5f; border-color: var(--blue); color: var(--blue); }
+    .btn.primary:hover { background: #0d2847; }
+    .btn.danger { border-color: var(--red); color: var(--red); }
+    .btn.danger:hover { background: #3d1117; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    /* 日志查看器 */
+    .log-viewer { margin-top: 20px; }
+    .log-viewer h4 { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    .log-entry {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      margin-bottom: 8px; overflow: hidden;
+    }
+    .log-entry summary {
+      padding: 10px 14px; cursor: pointer; font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; gap: 8px; user-select: none;
+    }
+    .log-entry summary:hover { background: #1c2129; }
+    .log-entry .meta { font-size: 11px; color: var(--muted); margin-left: auto; }
+    .log-entry .log-body { padding: 0 14px 14px; }
+    .log-iter { margin-bottom: 12px; }
+    .log-iter h5 { font-size: 12px; color: var(--blue); margin-bottom: 4px; }
+    .log-iter blockquote {
+      border-left: 2px solid var(--border); padding: 4px 10px; margin: 4px 0;
+      font-size: 12px; color: var(--muted);
+    }
+    .log-tool {
+      margin: 4px 0; font-size: 11px;
+    }
+    .log-tool summary { display: inline; cursor: pointer; color: var(--purple); }
+    .log-tool pre {
+      background: #0d1117; padding: 6px 10px; border-radius: 4px;
+      font-size: 11px; overflow-x: auto; max-height: 200px;
+      margin: 4px 0;
+    }
+    #toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 18px;
+      border-radius: 8px; font-size: 13px; z-index: 100; display: none;
+      color: #fff; max-width: 400px;
+    }
+    #toast.show { display: block; animation: fadeIn .2s; }
+    #toast.ok { background: #1a331e; border: 1px solid var(--green); }
+    #toast.err { background: #3d1117; border: 1px solid var(--red); }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
 <body>
@@ -141,6 +194,8 @@
   <div id="issues-panel"><div class="empty-state">加载中…</div></div>
   <div id="detail"><div id="loading">← 选择一个 Issue 查看 Pipeline 详情</div></div>
 </div>
+
+<div id="toast"></div>
 
 <script src="/config.js"></script>
 <script type="module" src="/app.js"></script>
