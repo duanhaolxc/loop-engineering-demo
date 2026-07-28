@@ -26,11 +26,17 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ inputs.issue_number || '' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - name: Resolve issue number from PR branch
         if: env.ISSUE_NUMBER == ''
@@ -63,14 +69,6 @@ jobs:
           gh pr checks "agent/issue-$ISSUE_NUMBER" --watch --interval 15 --fail-fast || true
           gh pr checks "agent/issue-$ISSUE_NUMBER"
 
-      - name: Install Claude Code
-        if: steps.dup.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code
-
       - name: Run Guardian Loop
         if: steps.dup.outputs.skip != 'true'
-        run: |
-          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/guardian.md)
-          claude -p "$prompt" \
-            --allowedTools "Read,Grep,Glob,Bash(gh pr *),Bash(gh issue *),Bash(gh api *),Bash(shasum *),Bash(ls *),Bash(cat *)" \
-            --output-format text
+        run: node scripts/run-loop/run-loop.js --loop guardian --issue "$ISSUE_NUMBER"

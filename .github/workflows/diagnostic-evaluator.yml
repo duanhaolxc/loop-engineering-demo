@@ -26,26 +26,23 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - id: dup
-        name: Idempotency — skip if already diagnosed for this failure round
+        name: Idempotency — skip if already diagnosed
         run: |
           found=$(gh api repos/${{ github.repository }}/issues/$ISSUE_NUMBER/comments \
             --jq '[.[].body | contains("<!-- evaluator:diagnostic -->")] | any')
-          # Only skip if the last diagnostic was AFTER the last changes-requested event
           echo "skip=$found" >> "$GITHUB_OUTPUT"
-
-      - name: Install Claude Code
-        if: steps.dup.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code
 
       - name: Run Diagnostic Evaluator
         if: steps.dup.outputs.skip != 'true'
-        run: |
-          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/diagnostic-evaluator.md)
-          claude -p "$prompt" \
-            --allowedTools "Read,Grep,Glob,Bash(gh pr *),Bash(gh issue *),Bash(gh api *),Bash(npm test *),Bash(cd *),Bash(ls *),Bash(cat *)" \
-            --output-format text
+        run: node scripts/run-loop/run-loop.js --loop diagnostic-evaluator --issue "$ISSUE_NUMBER"

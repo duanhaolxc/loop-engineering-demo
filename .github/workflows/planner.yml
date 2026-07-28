@@ -22,9 +22,15 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - id: dup
         name: Idempotency — skip if plan already posted
@@ -33,14 +39,6 @@ jobs:
             --jq '[.[].body | contains("<!-- planner:plan -->")] | any')
           echo "skip=$found" >> "$GITHUB_OUTPUT"
 
-      - name: Install Claude Code
-        if: steps.dup.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code
-
       - name: Run Planner Loop
         if: steps.dup.outputs.skip != 'true'
-        run: |
-          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/planner.md)
-          claude -p "$prompt" \
-            --allowedTools "Read,Grep,Glob,Bash(gh issue *),Bash(ls *),Bash(cat *)" \
-            --output-format text
+        run: node scripts/run-loop/run-loop.js --loop planner --issue "$ISSUE_NUMBER"
