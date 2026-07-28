@@ -1,0 +1,46 @@
+name: planner-loop
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: planner-${{ github.event.issue.number || inputs.issue_number }}
+
+jobs:
+  plan:
+    if: github.event.label.name == 'status:plan-requested' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: dup
+        name: Idempotency — skip if plan already posted
+        run: |
+          found=$(gh api repos/${{ github.repository }}/issues/$ISSUE_NUMBER/comments \
+            --jq '[.[].body | contains("<!-- planner:plan -->")] | any')
+          echo "skip=$found" >> "$GITHUB_OUTPUT"
+
+      - name: Install Claude Code
+        if: steps.dup.outputs.skip != 'true'
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Run Planner Loop
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/planner.md)
+          claude -p "$prompt" \
+            --allowedTools "Read,Grep,Glob,Bash(gh issue *),Bash(ls *),Bash(cat *)" \
+            --output-format text

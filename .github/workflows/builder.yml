@@ -1,0 +1,65 @@
+name: builder-loop
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        required: true
+        type: number
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: builder-${{ github.event.issue.number || inputs.issue_number }}
+
+jobs:
+  build:
+    if: >-
+      github.event.label.name == 'status:plan-approved' ||
+      github.event.label.name == 'status:changes-requested' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Human Gate — plan-approved must come from a human
+        if: github.event_name == 'issues' && github.event.label.name == 'status:plan-approved'
+        run: |
+          if [ "${{ github.event.sender.login }}" != "${{ vars.HUMAN_ACTOR }}" ]; then
+            echo "plan-approved from non-human actor: ${{ github.event.sender.login }}"
+            gh issue comment "$ISSUE_NUMBER" --body "⛔ \`status:plan-approved\` 只能由人类添加，本次触发已拒绝。"
+            gh issue edit "$ISSUE_NUMBER" --remove-label "status:plan-approved" --add-label "status:plan-review"
+            exit 1
+          fi
+
+      - id: dup
+        name: Idempotency — skip if PR already open for this issue
+        run: |
+          found=$(gh pr list --state open --head "agent/issue-$ISSUE_NUMBER" --json number --jq 'length > 0')
+          echo "skip=$found" >> "$GITHUB_OUTPUT"
+
+      - name: Install Claude Code
+        if: steps.dup.outputs.skip != 'true'
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Configure git identity
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run Builder Loop
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          prompt=$(sed "s/{{ISSUE_NUMBER}}/$ISSUE_NUMBER/g" .claude/loops/builder.md)
+          claude -p "$prompt" \
+            --allowedTools "Read,Write,Edit,Grep,Glob,Bash(git *),Bash(gh *),Bash(npm *),Bash(cd *),Bash(ls *),Bash(cat *),Bash(shasum *)" \
+            --output-format text
