@@ -10,13 +10,31 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '..')
 const DASHBOARD_DIR = resolve(REPO_ROOT, 'dashboard')
 const PORT = process.env.PORT || 4000
+const ENV_FILE = resolve(REPO_ROOT, '.env.local')
+
+// 从 .env.local 加载环境变量
+if (existsSync(ENV_FILE)) {
+  const envContent = readFileSync(ENV_FILE, 'utf8')
+  for (const line of envContent.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eqIdx = trimmed.indexOf('=')
+    if (eqIdx > 0) {
+      const key = trimmed.slice(0, eqIdx).trim()
+      const val = trimmed.slice(eqIdx + 1).trim()
+      if (!process.env[key]) process.env[key] = val
+    }
+  }
+  console.log(`Loaded env from ${ENV_FILE}`)
+}
 
 // 确保 GH_TOKEN 可用
 if (!process.env.GH_TOKEN) {
   try {
     const { execSync: es } = await import('node:child_process')
     process.env.GH_TOKEN = es('gh auth token', { encoding: 'utf8', timeout: 5000 }).trim()
-  } catch { /* gh CLI 不可用，依赖已设置的环境变量 */ }
+    console.log('GH_TOKEN auto-detected from gh CLI')
+  } catch { /* gh CLI 不可用 */ }
 }
 
 const MIME = {

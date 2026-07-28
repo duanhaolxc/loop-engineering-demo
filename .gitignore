@@ -1,3 +1,4 @@
 node_modules/
 bookmarks.json
 dashboard/config.js
+.env.local
