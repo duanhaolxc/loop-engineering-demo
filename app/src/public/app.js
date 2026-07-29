@@ -21,6 +21,10 @@ async function handleDelete(id) {
   // NOTE: 删除成功后未重新渲染 —— 预置 bug，对应演示 Issue #1
 }
 
+document.querySelector('#export-csv').addEventListener('click', () => {
+  window.location.href = '/api/bookmarks/export/csv'
+})
+
 document.querySelector('#add-form').addEventListener('submit', async (e) => {
   e.preventDefault()
   const title = document.querySelector('#title').value

@@ -40,4 +40,56 @@ describe('bookmarks API', () => {
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(204)
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(404)
   })
+
+  describe('CSV export', () => {
+    it('returns empty CSV with header when no bookmarks', async () => {
+      const res = await request(app).get('/api/bookmarks/export/csv')
+      expect(res.status).toBe(200)
+      expect(res.headers['content-type']).toMatch(/^text\/csv/)
+      expect(res.headers['content-disposition']).toBe('attachment; filename="bookmarks.csv"')
+      expect(res.text).toBe('id,title,url,tags,createdAt')
+    })
+
+    it('returns CSV with bookmark data', async () => {
+      await request(app)
+        .post('/api/bookmarks')
+        .send({ title: 'Claude', url: 'https://claude.ai', tags: ['ai', 'assistant'] })
+        .expect(201)
+      await request(app)
+        .post('/api/bookmarks')
+        .send({ title: 'GitHub', url: 'https://github.com', tags: ['dev'] })
+        .expect(201)
+
+      const res = await request(app).get('/api/bookmarks/export/csv')
+      expect(res.status).toBe(200)
+      const lines = res.text.trim().split('\n')
+      expect(lines[0]).toBe('id,title,url,tags,createdAt')
+      expect(lines[1]).toContain('Claude')
+      expect(lines[1]).toContain('https://claude.ai')
+      expect(lines[1]).toContain('ai;assistant')
+      expect(lines[2]).toContain('GitHub')
+      expect(lines[2]).toContain('https://github.com')
+      expect(lines[2]).toContain('dev')
+    })
+
+    it('escapes special characters in CSV fields', async () => {
+      await request(app)
+        .post('/api/bookmarks')
+        .send({
+          title: 'Test, "Quoted" & More',
+          url: 'https://example.com/a,b',
+          tags: ['tag,1', 'tag"2'],
+        })
+        .expect(201)
+
+      const res = await request(app).get('/api/bookmarks/export/csv')
+      expect(res.status).toBe(200)
+      // title contains comma and quotes -> should be wrapped in quotes with escaped quotes
+      expect(res.text).toContain('"Test, ""Quoted"" & More"')
+      // url contains comma -> should be wrapped in quotes
+      expect(res.text).toContain('"https://example.com/a,b"')
+      // tags with comma and quote -> joined with semicolon, then wrapped
+      expect(res.text).toContain('"tag,1;tag""2"')
+    })
+  })
 })

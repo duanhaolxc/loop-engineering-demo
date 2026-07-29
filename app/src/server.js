@@ -26,5 +26,24 @@ export function createApp(store) {
     res.status(ok ? 204 : 404).end()
   })
 
+  app.get('/api/bookmarks/export/csv', (req, res) => {
+    const bookmarks = store.list()
+    const esc = (v) => {
+      const s = String(v ?? '')
+      if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
+        return '"' + s.replace(/"/g, '""') + '"'
+      }
+      return s
+    }
+    const header = 'id,title,url,tags,createdAt'
+    const rows = bookmarks.map((b) =>
+      [b.id, b.title, b.url, (b.tags || []).join(';'), b.createdAt].map(esc).join(',')
+    )
+    const csv = [header, ...rows].join('\n')
+    res.setHeader('Content-Type', 'text/csv')
+    res.setHeader('Content-Disposition', 'attachment; filename="bookmarks.csv"')
+    res.send(csv)
+  })
+
   return app
 }
