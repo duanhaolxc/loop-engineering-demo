@@ -40,4 +40,34 @@ describe('bookmarks API', () => {
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(204)
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(404)
   })
+
+  it('PUT updates bookmark and returns 200 with updated object', async () => {
+    const created = await request(app)
+      .post('/api/bookmarks')
+      .send({ title: 'Old', url: 'https://old.com' })
+    const res = await request(app)
+      .put(`/api/bookmarks/${created.body.id}`)
+      .send({ title: 'New', url: 'https://new.com' })
+      .expect(200)
+    expect(res.body.title).toBe('New')
+    expect(res.body.url).toBe('https://new.com')
+    expect(res.body.id).toBe(created.body.id)
+  })
+
+  it('PUT without title and url returns 400', async () => {
+    const created = await request(app)
+      .post('/api/bookmarks')
+      .send({ title: 'A', url: 'https://a.com' })
+    await request(app)
+      .put(`/api/bookmarks/${created.body.id}`)
+      .send({})
+      .expect(400)
+  })
+
+  it('PUT with non-existent id returns 404', async () => {
+    await request(app)
+      .put('/api/bookmarks/999')
+      .send({ title: 'Nope' })
+      .expect(404)
+  })
 })

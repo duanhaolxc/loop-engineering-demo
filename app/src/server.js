@@ -21,6 +21,18 @@ export function createApp(store) {
     res.status(201).json(store.add({ title, url, tags }))
   })
 
+  app.put('/api/bookmarks/:id', (req, res) => {
+    const { title, url } = req.body ?? {}
+    if (title === undefined && url === undefined) {
+      return res.status(400).json({ error: 'title or url is required' })
+    }
+    const updated = store.update(Number(req.params.id), { title, url })
+    if (!updated) {
+      return res.status(404).json({ error: 'bookmark not found' })
+    }
+    res.json(updated)
+  })
+
   app.delete('/api/bookmarks/:id', (req, res) => {
     const ok = store.remove(Number(req.params.id))
     res.status(ok ? 204 : 404).end()

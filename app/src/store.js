@@ -39,5 +39,14 @@ export function createStore(file) {
       save(data)
       return true
     },
+    update(id, { title, url }) {
+      const data = load()
+      const bookmark = data.bookmarks.find((b) => b.id === id)
+      if (!bookmark) return null
+      if (title !== undefined) bookmark.title = title
+      if (url !== undefined) bookmark.url = url
+      save(data)
+      return bookmark
+    },
   }
 }
