@@ -164,8 +164,9 @@ function renderActions(issue, stage, comments) {
     html += `<button class="btn" data-action="trigger-loop-sse" data-loop="planner" data-issue="${issue.number}">🚀 启动 Planner</button>`
   }
 
-  // 人类 Gate: plan-review → plan-approved
-  if (labels.includes('status:plan-review')) {
+  // 人类 Gate: 有方案评论 或 status:plan-review → 显示批准按钮
+  const hasPlanComment = comments.some(c => c.body?.includes('<!-- planner:plan -->'))
+  if (labels.includes('status:plan-review') || hasPlanComment) {
     html += `<button class="btn primary" data-action="approve-plan" data-issue="${issue.number}">✅ 批准方案</button>`
   }
 
@@ -493,9 +494,18 @@ function connectSSE(runId) {
   })
 
   es.addEventListener('stage_done', (e) => {
-    const data = JSON.parse(e.data)
-    if (data.exitCode === 0) progressPanel.event(`  ✅ ${data.stage} 完成`)
-    else progressPanel.error(`  ❌ ${data.stage} 失败 (exit ${data.exitCode})`)
+    try {
+      const data = JSON.parse(e.data)
+      if (typeof data === 'string') {
+        progressPanel.event(`  ✅ 完成`)
+        return
+      }
+      const stage = data.stage || '未知阶段'
+      if (data.ok || data.exitCode === 0) progressPanel.event(`  ✅ ${stage} 完成`)
+      else progressPanel.error(`  ❌ ${stage} 失败 (exit ${data.exitCode})`)
+    } catch {
+      progressPanel.event(`  ✅ 完成`)
+    }
   })
 
   es.addEventListener('pipeline_paused', (e) => {
