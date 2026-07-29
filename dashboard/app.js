@@ -164,8 +164,9 @@ function renderActions(issue, stage, comments) {
     html += `<button class="btn" data-action="trigger-loop-sse" data-loop="planner" data-issue="${issue.number}">🚀 启动 Planner</button>`
   }
 
-  // 人类 Gate: plan-review → plan-approved
-  if (labels.includes('status:plan-review')) {
+  // 人类 Gate: 有方案评论 或 status:plan-review → 显示批准按钮
+  const hasPlanComment = comments.some(c => c.body?.includes('<!-- planner:plan -->'))
+  if (labels.includes('status:plan-review') || hasPlanComment) {
     html += `<button class="btn primary" data-action="approve-plan" data-issue="${issue.number}">✅ 批准方案</button>`
   }
 
