@@ -28,4 +28,27 @@ describe('createStore', () => {
     expect(store.list()).toEqual([])
     expect(store.remove(999)).toBe(false)
   })
+
+  it('add creates bookmark with favorite defaulting to false', () => {
+    const store = createStore(FILE)
+    const a = store.add({ title: 'A', url: 'https://a.com' })
+    expect(a.favorite).toBe(false)
+  })
+
+  it('toggleFavorite flips favorite and returns updated bookmark', () => {
+    const store = createStore(FILE)
+    const a = store.add({ title: 'A', url: 'https://a.com' })
+    expect(a.favorite).toBe(false)
+
+    const updated = store.toggleFavorite(a.id)
+    expect(updated.favorite).toBe(true)
+
+    const toggledBack = store.toggleFavorite(a.id)
+    expect(toggledBack.favorite).toBe(false)
+  })
+
+  it('toggleFavorite returns null for non-existent id', () => {
+    const store = createStore(FILE)
+    expect(store.toggleFavorite(999)).toBeNull()
+  })
 })

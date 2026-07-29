@@ -40,4 +40,25 @@ describe('bookmarks API', () => {
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(204)
     await request(app).delete(`/api/bookmarks/${created.body.id}`).expect(404)
   })
+
+  it('PATCH /api/bookmarks/:id/favorite toggles favorite and returns 200', async () => {
+    const created = await request(app)
+      .post('/api/bookmarks')
+      .send({ title: 'A', url: 'https://a.com' })
+    expect(created.body.favorite).toBe(false)
+
+    const res = await request(app)
+      .patch(`/api/bookmarks/${created.body.id}/favorite`)
+      .expect(200)
+    expect(res.body.favorite).toBe(true)
+
+    const res2 = await request(app)
+      .patch(`/api/bookmarks/${created.body.id}/favorite`)
+      .expect(200)
+    expect(res2.body.favorite).toBe(false)
+  })
+
+  it('PATCH /api/bookmarks/:id/favorite returns 404 for missing id', async () => {
+    await request(app).patch('/api/bookmarks/999/favorite').expect(404)
+  })
 })

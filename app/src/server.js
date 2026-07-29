@@ -26,5 +26,13 @@ export function createApp(store) {
     res.status(ok ? 204 : 404).end()
   })
 
+  app.patch('/api/bookmarks/:id/favorite', (req, res) => {
+    const bookmark = store.toggleFavorite(Number(req.params.id))
+    if (!bookmark) {
+      return res.status(404).json({ error: 'bookmark not found' })
+    }
+    res.json(bookmark)
+  })
+
   return app
 }

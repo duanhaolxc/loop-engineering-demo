@@ -24,6 +24,7 @@ export function createStore(file) {
         title,
         url,
         tags,
+        favorite: false,
         createdAt: new Date().toISOString(),
       }
       data.bookmarks.push(bookmark)
@@ -38,6 +39,14 @@ export function createStore(file) {
       if (data.bookmarks.length === before) return false
       save(data)
       return true
+    },
+    toggleFavorite(id) {
+      const data = load()
+      const bookmark = data.bookmarks.find((b) => b.id === id)
+      if (!bookmark) return null
+      bookmark.favorite = !bookmark.favorite
+      save(data)
+      return bookmark
     },
   }
 }
