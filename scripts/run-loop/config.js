@@ -14,7 +14,7 @@ export const LOOP_CONFIG = {
       'gh issue view', 'gh issue comment', 'gh issue edit',
       'gh pr create', 'gh pr view', 'gh pr list',
       'git checkout', 'git branch', 'git add', 'git commit', 'git push',
-      'git fetch', 'git log', 'git status', 'git config',
+      'git fetch', 'git log', 'git status', 'git config', 'git remote',
       'npm test', 'npm run lint', 'npm ci', 'npm install',
       'shasum', 'ls', 'cat', 'cd', 'pwd', 'echo', 'mkdir',
     ],
@@ -102,6 +102,7 @@ export function buildSystemPrompt(loopType, issueNumber) {
 3. 任务完成后输出一行总结：DONE: <result>
 4. 如果遇到无法处理的情况，输出：NEEDS_HUMAN: <reason>
 5. 不要重复执行已经成功的操作
+6. git push 认证已配置好。不要用 git push，改用 gh pr create --head agent/issue-N 创建 PR，gh CLI 会自动推送代码
 
 当前 Issue: #${issueNumber}`
 }
