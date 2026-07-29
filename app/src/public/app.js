@@ -1,9 +1,13 @@
 async function render() {
   const res = await fetch('/api/bookmarks')
   const bookmarks = await res.json()
+  const filterTag = document.querySelector('#tag-filter').value.trim()
+  const filtered = filterTag
+    ? bookmarks.filter(b => (b.tags || []).some(t => t.toLowerCase().includes(filterTag.toLowerCase())))
+    : bookmarks
   const list = document.querySelector('#list')
   list.innerHTML = ''
-  for (const b of bookmarks) {
+  for (const b of filtered) {
     const li = document.createElement('li')
     const a = document.createElement('a')
     a.href = b.url
@@ -33,5 +37,7 @@ document.querySelector('#add-form').addEventListener('submit', async (e) => {
   e.target.reset()
   render()
 })
+
+document.querySelector('#tag-filter').addEventListener('input', render)
 
 render()
