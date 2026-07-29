@@ -163,6 +163,46 @@ function runLoopWithSSE({ loop, issue, runId }) {
   return child
 }
 
+// --- Promise 化 runLoopWithSSE ---
+function runLoopAsync(loop, issue, runId) {
+  return new Promise(resolve => {
+    const child = spawn('node', [
+      resolve(__dirname, 'run-loop/run-loop.js'),
+      '--loop', loop, '--issue', String(issue), '--json',
+    ], { cwd: REPO_ROOT, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+
+    let buffer = '', lastResult = ''
+
+    child.stdout.on('data', chunk => {
+      buffer += chunk.toString()
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        try {
+          const data = JSON.parse(line)
+          const evBuf = eventBuffers.get(runId) || []
+          evBuf.push({ data })
+          eventBuffers.set(runId, evBuf)
+          for (const res of (sseClients.get(runId) || new Set())) {
+            try { res.write(`data: ${JSON.stringify(data)}\n\n`) } catch {}
+          }
+          if (data.type === 'complete') lastResult = data.result || ''
+        } catch {}
+      }
+    })
+
+    child.stderr.on('data', chunk => {
+      for (const res of (sseClients.get(runId) || new Set())) {
+        try { res.write(`data: ${JSON.stringify({ type: 'stderr', text: chunk.toString() })}\n\n`) } catch {}
+      }
+    })
+
+    child.on('close', code => resolve({ exitCode: code, result: lastResult, stage: loop }))
+    child.on('error', err => resolve({ exitCode: 1, error: err.message, stage: loop }))
+  })
+}
+
 // --- 自动推进 Pipeline ---
 async function runAutoPipeline(issue, runId) {
   const results = []
@@ -171,76 +211,40 @@ async function runAutoPipeline(issue, runId) {
   for (const step of FULL_PIPELINE) {
     if (stopped) break
 
+    // 通知阶段开始
+    for (const res of (sseClients.get(runId) || new Set())) {
+      try { res.write(`event: stage_start\ndata: ${JSON.stringify({ stage: step.stage, label: step.label })}\n\n`) } catch {}
+    }
+
     if (step.needsHuman) {
-      // 检查人类是否已经贴了 label
       const labels = runGh(`gh issue view ${issue} --json labels --jq '.labels[].name'`)
       const hasLabel = labels.ok && labels.output.includes(step.triggerLabel)
 
       if (!hasLabel) {
-        // 通知前端暂停等待人类
-        const clients = sseClients.get(runId) || new Set()
-        for (const res of clients) {
-          try { res.write(`event: human_gate\ndata: ${JSON.stringify({ stage: step.stage, label: step.label, triggerLabel: step.triggerLabel, issue })}\n\n`) } catch {}
+        for (const res of (sseClients.get(runId) || new Set())) {
+          try { res.write(`event: human_gate\ndata: ${JSON.stringify({ stage: step.stage, triggerLabel: step.triggerLabel, issue })}\n\n`) } catch {}
         }
         stopped = true
         break
       }
     } else {
-      // 自动执行
-      const clients = sseClients.get(runId) || new Set()
-      for (const res of clients) {
-        try { res.write(`event: stage_start\ndata: ${JSON.stringify({ stage: step.stage, label: step.label })}\n\n`) } catch {}
+      const result = await runLoopAsync(step.stage, issue, runId)
+      results.push(result)
+
+      for (const res of (sseClients.get(runId) || new Set())) {
+        try { res.write(`event: stage_done\ndata: ${JSON.stringify(result)}\n\n`) } catch {}
       }
 
-      const result = await new Promise(resolve => {
-        const child = spawn('node', [
-          resolve(__dirname, 'run-loop/run-loop.js'),
-          '--loop', step.stage, '--issue', String(issue), '--json',
-        ], { cwd: REPO_ROOT, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'] })
-
-        let buffer = '', lastResult = ''
-
-        child.stdout.on('data', chunk => {
-          buffer += chunk.toString()
-          const lines = buffer.split('\n')
-          buffer = lines.pop() || ''
-          for (const line of lines) {
-            if (!line.trim()) continue
-            try {
-              const data = JSON.parse(line)
-              const clients = sseClients.get(runId) || new Set()
-              for (const res of clients) { try { res.write(`data: ${JSON.stringify({ ...data, pipelineStage: step.stage })}\n\n`) } catch {} }
-              if (data.type === 'complete') lastResult = data.result || ''
-            } catch {}
-          }
-        })
-
-        child.on('close', code => {
-          results.push({ stage: step.stage, exitCode: code, result: lastResult })
-          const clients = sseClients.get(runId) || new Set()
-          for (const res of clients) {
-            try { res.write(`event: stage_done\ndata: ${JSON.stringify({ stage: step.stage, exitCode: code, result: lastResult })}\n\n`) } catch {}
-          }
-          if (code === 2 || lastResult.includes('NEEDS_HUMAN')) {
-            for (const res of sseClients.get(runId) || []) {
-              try { res.write(`event: pipeline_paused\ndata: ${JSON.stringify({ reason: 'needs_human', stage: step.stage })}\n\n`) } catch {}
-            }
-            resolve({ stopped: true })
-          } else {
-            resolve({ stopped: false })
-          }
-        })
-
-        child.on('error', err => resolve({ stopped: true, error: err.message }))
-      })
-
-      if (result.stopped) { stopped = true; break }
+      if (result.exitCode !== 0 && result.exitCode !== undefined) {
+        stopped = true
+        for (const res of (sseClients.get(runId) || new Set())) {
+          try { res.write(`event: pipeline_paused\ndata: ${JSON.stringify({ reason: 'error', stage: step.stage })}\n\n`) } catch {}
+        }
+      }
     }
   }
 
-  // 完成
-  const clients = sseClients.get(runId) || new Set()
-  for (const res of clients) {
+  for (const res of (sseClients.get(runId) || new Set())) {
     try { res.write(`event: pipeline_done\ndata: ${JSON.stringify({ results, stopped })}\n\n`) } catch {}
     try { res.end() } catch {}
   }
@@ -280,7 +284,16 @@ const server = createServer(async (req, res) => {
     if (pendingRuns.has(runId)) {
       const { loop, issue } = pendingRuns.get(runId)
       pendingRuns.delete(runId)
-      runLoopWithSSE({ loop, issue, runId })
+      if (loop === '_pipeline_') {
+        runAutoPipeline(issue, runId).catch(err => {
+          console.error('Pipeline error:', err.message)
+          for (const r of (sseClients.get(runId) || new Set())) {
+            try { r.write(`event: pipeline_error\ndata: ${JSON.stringify({ error: err.message })}\n\n`); r.end() } catch {}
+          }
+        })
+      } else {
+        runLoopWithSSE({ loop, issue, runId })
+      }
     }
 
     req.on('close', () => {
@@ -316,16 +329,21 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: true, runId, message: `${loop} ready for #${issue}` }))
     }
 
-    // 一键全流程自动推进
+    // 一键全流程自动推进（延迟到 SSE 客户端连接后启动）
     if (url.pathname === '/api/pipeline/auto' && req.method === 'POST') {
       const body = await parseBody(req)
       const { issue } = body
       if (!issue) { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'Missing issue' })) }
       const runId = randomUUID()
-      res.end(JSON.stringify({ ok: true, runId, message: `Pipeline started for #${issue}` }))
-      // 异步执行 pipeline
-      runAutoPipeline(issue, runId)
-      return
+      pendingRuns.set(runId, { loop: '_pipeline_', issue }) // 特殊标记
+      eventBuffers.set(runId, [])
+      setTimeout(() => {
+        if (pendingRuns.has(runId)) {
+          pendingRuns.delete(runId)
+          runAutoPipeline(issue, runId)
+        }
+      }, 10000)
+      return res.end(JSON.stringify({ ok: true, runId, message: `Pipeline ready for #${issue}` }))
     }
 
     // 确认人类 Gate（继续 pipeline）
@@ -334,13 +352,27 @@ const server = createServer(async (req, res) => {
       const { issue, runId } = body
       if (!issue || !runId) { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'Missing issue or runId' })) }
 
-      // 从 human gate 之后继续
       const gateIdx = FULL_PIPELINE.findIndex(s => s.needsHuman)
       const remaining = FULL_PIPELINE.slice(gateIdx + 1)
-      res.end(JSON.stringify({ ok: true, message: `Pipeline continuing from human gate for #${issue}` }))
+      res.end(JSON.stringify({ ok: true, message: 'Continuing' }))
 
-      // 异步继续执行
-      runRemainingPipeline(issue, runId, remaining)
+      // 异步继续：逐个跑剩余阶段
+      ;(async () => {
+        for (const step of remaining) {
+          for (const res of (sseClients.get(runId) || new Set())) {
+            try { res.write(`event: stage_start\ndata: ${JSON.stringify({ stage: step.stage, label: step.label })}\n\n`) } catch {}
+          }
+          const result = await runLoopAsync(step.stage, issue, runId)
+          for (const res of (sseClients.get(runId) || new Set())) {
+            try { res.write(`event: stage_done\ndata: ${JSON.stringify(result)}\n\n`) } catch {}
+          }
+          if (result.exitCode !== 0) break
+        }
+        for (const res of (sseClients.get(runId) || new Set())) {
+          try { res.write('event: pipeline_done\ndata: {}\n\n') } catch {}
+          try { res.end() } catch {}
+        }
+      })()
       return
     }
 
@@ -384,55 +416,6 @@ const server = createServer(async (req, res) => {
 
   serveStatic(req, res)
 })
-
-// 继续 pipeline 剩余步骤
-async function runRemainingPipeline(issue, runId, steps) {
-  for (const step of steps) {
-    const clients = sseClients.get(runId) || new Set()
-    for (const res of clients) {
-      try { res.write(`event: stage_start\ndata: ${JSON.stringify({ stage: step.stage, label: step.label })}\n\n`) } catch {}
-    }
-
-    const result = await new Promise(resolve => {
-      const child = spawn('node', [
-        resolve(__dirname, 'run-loop/run-loop.js'),
-        '--loop', step.stage, '--issue', String(issue), '--json',
-      ], { cwd: REPO_ROOT, env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'] })
-
-      let buffer = '', lastResult = ''
-      child.stdout.on('data', chunk => {
-        buffer += chunk.toString()
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-        for (const line of lines) {
-          if (!line.trim()) continue
-          try {
-            const data = JSON.parse(line)
-            for (const res of (sseClients.get(runId) || new Set())) {
-              try { res.write(`data: ${JSON.stringify({ ...data, pipelineStage: step.stage })}\n\n`) } catch {}
-            }
-            if (data.type === 'complete') lastResult = data.result || ''
-          } catch {}
-        }
-      })
-      child.on('close', code => {
-        for (const res of (sseClients.get(runId) || new Set())) {
-          try { res.write(`event: stage_done\ndata: ${JSON.stringify({ stage: step.stage, exitCode: code, result: lastResult })}\n\n`) } catch {}
-        }
-        resolve(code === 2 || lastResult.includes('NEEDS_HUMAN'))
-      })
-      child.on('error', () => resolve(true))
-    })
-
-    if (result) break
-  }
-
-  const clients = sseClients.get(runId) || new Set()
-  for (const res of clients) {
-    try { res.write(`event: pipeline_done\ndata: ${JSON.stringify({})}\n\n`) } catch {}
-    try { res.end() } catch {}
-  }
-}
 
 server.listen(PORT, () => {
   console.log(`Loop Engineering Console → http://localhost:${PORT}`)
