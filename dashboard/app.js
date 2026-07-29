@@ -493,9 +493,18 @@ function connectSSE(runId) {
   })
 
   es.addEventListener('stage_done', (e) => {
-    const data = JSON.parse(e.data)
-    if (data.exitCode === 0) progressPanel.event(`  ✅ ${data.stage} 完成`)
-    else progressPanel.error(`  ❌ ${data.stage} 失败 (exit ${data.exitCode})`)
+    try {
+      const data = JSON.parse(e.data)
+      if (typeof data === 'string') {
+        progressPanel.event(`  ✅ 完成`)
+        return
+      }
+      const stage = data.stage || '未知阶段'
+      if (data.ok || data.exitCode === 0) progressPanel.event(`  ✅ ${stage} 完成`)
+      else progressPanel.error(`  ❌ ${stage} 失败 (exit ${data.exitCode})`)
+    } catch {
+      progressPanel.event(`  ✅ 完成`)
+    }
   })
 
   es.addEventListener('pipeline_paused', (e) => {
