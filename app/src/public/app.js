@@ -5,13 +5,71 @@ async function render() {
   list.innerHTML = ''
   for (const b of bookmarks) {
     const li = document.createElement('li')
-    const a = document.createElement('a')
-    a.href = b.url
-    a.textContent = b.title
-    const del = document.createElement('button')
-    del.textContent = 'Delete'
-    del.addEventListener('click', () => handleDelete(b.id))
-    li.append(a, del)
+    li.dataset.id = b.id
+
+    const link = document.createElement('a')
+    link.href = b.url
+    link.textContent = b.title
+
+    const titleInput = document.createElement('input')
+    titleInput.type = 'text'
+    titleInput.value = b.title
+    titleInput.style.display = 'none'
+
+    const urlInput = document.createElement('input')
+    urlInput.type = 'url'
+    urlInput.value = b.url
+    urlInput.style.display = 'none'
+
+    const editBtn = document.createElement('button')
+    editBtn.textContent = 'Edit'
+    editBtn.addEventListener('click', () => {
+      link.style.display = 'none'
+      titleInput.style.display = 'inline'
+      urlInput.style.display = 'inline'
+      editBtn.style.display = 'none'
+      saveBtn.style.display = 'inline'
+      cancelBtn.style.display = 'inline'
+      delBtn.style.display = 'none'
+    })
+
+    const saveBtn = document.createElement('button')
+    saveBtn.textContent = 'Save'
+    saveBtn.style.display = 'none'
+    saveBtn.addEventListener('click', async () => {
+      const title = titleInput.value.trim()
+      const url = urlInput.value.trim()
+      if (!title || !url) return
+      await fetch(`/api/bookmarks/${b.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title, url }),
+      })
+      render()
+    })
+
+    const cancelBtn = document.createElement('button')
+    cancelBtn.textContent = 'Cancel'
+    cancelBtn.style.display = 'none'
+    cancelBtn.addEventListener('click', () => {
+      link.style.display = 'inline'
+      link.href = b.url
+      link.textContent = b.title
+      titleInput.style.display = 'none'
+      titleInput.value = b.title
+      urlInput.style.display = 'none'
+      urlInput.value = b.url
+      editBtn.style.display = 'inline'
+      saveBtn.style.display = 'none'
+      cancelBtn.style.display = 'none'
+      delBtn.style.display = 'inline'
+    })
+
+    const delBtn = document.createElement('button')
+    delBtn.textContent = 'Delete'
+    delBtn.addEventListener('click', () => handleDelete(b.id))
+
+    li.append(link, titleInput, urlInput, editBtn, saveBtn, cancelBtn, delBtn)
     list.append(li)
   }
 }

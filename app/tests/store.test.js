@@ -28,4 +28,21 @@ describe('createStore', () => {
     expect(store.list()).toEqual([])
     expect(store.remove(999)).toBe(false)
   })
+
+  it('update modifies an existing bookmark and returns it', () => {
+    const store = createStore(FILE)
+    const a = store.add({ title: 'A', url: 'https://a.com' })
+    const updated = store.update(a.id, { title: 'Updated', url: 'https://updated.com' })
+    expect(updated).not.toBeNull()
+    expect(updated.id).toBe(a.id)
+    expect(updated.title).toBe('Updated')
+    expect(updated.url).toBe('https://updated.com')
+    expect(store.list()).toHaveLength(1)
+    expect(store.list()[0].title).toBe('Updated')
+  })
+
+  it('update returns null when id does not exist', () => {
+    const store = createStore(FILE)
+    expect(store.update(999, { title: 'X', url: 'https://x.com' })).toBeNull()
+  })
 })
