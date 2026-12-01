@@ -18,7 +18,7 @@ async function render() {
 
 async function handleDelete(id) {
   await fetch(`/api/bookmarks/${id}`, { method: 'DELETE' })
-  // NOTE: 删除成功后未重新渲染 —— 预置 bug，对应演示 Issue #1
+  render()
 }
 
 document.querySelector('#add-form').addEventListener('submit', async (e) => {
